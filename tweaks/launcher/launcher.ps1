@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     COSMIC-style Linux launcher & Windows Start Menu replacement manager.
 .DESCRIPTION
@@ -253,10 +253,11 @@ function Install-Startup {
     } elseif ($DisableSystemHosts -eq 'ask' -and (-not (Test-NativeHostsDisabled))) {
         if ([Environment]::UserInteractive -and (-not [Console]::IsInputRedirected)) {
             Write-Host ""
-            Write-Host "Optional (requires Administrator UAC prompt):" -ForegroundColor Yellow
-            Write-Host "  Kill & disable native Windows SearchHost.exe and StartMenuExperienceHost.exe?"
-            Write-Host "  (They will be re-enabled automatically on 'launcher uninstall'.)"
-            $ans = Read-Host "Disable native Windows SearchHost & StartMenuExperienceHost? [y/N]"
+            Write-Host "[Experimental] Optional (requires Administrator UAC prompt):" -ForegroundColor Yellow
+            Write-Host "  Attempt to kill & disable native SearchHost.exe and StartMenuExperienceHost.exe?"
+            Write-Host "  (Note: Unreliable on Win11 - SearchHost stays killed, but StartMenuExperienceHost respawns via taskbar/UWP.)"
+            Write-Host "  (Re-enabled automatically on 'launcher uninstall'.)"
+            $ans = Read-Host "Enable experimental SearchHost/StartMenu block? [y/N]"
             if ($ans -match '^(y|yes)$') { $wantDisable = $true }
         }
     }
@@ -306,9 +307,9 @@ Commands:
   launcher status             Show PID, CPU, RAM, and widget configuration
   launcher reload             Reload launcher.json
   launcher build              Compile launcher.exe
-  launcher install [-Elevated] Auto-start at Windows logon (asks whether to disable native Search/Start hosts)
+  launcher install [-Elevated] Auto-start at Windows logon (prompts for experimental host disable)
   launcher uninstall          Remove auto-start, re-enable native Search/Start hosts (Admin if disabled), & stop
-  launcher disable-hosts      Kill & disable native SearchHost.exe & StartMenuExperienceHost.exe (Admin)
+  launcher disable-hosts      [Experimental] Kill & IFEO-block SearchHost/StartMenuExperienceHost (Admin; StartMenu respawns on Win11)
   launcher enable-hosts       Re-enable native SearchHost.exe & StartMenuExperienceHost.exe (Admin)
   launcher config             Print launcher.json path
 "@

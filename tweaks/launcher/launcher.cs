@@ -2022,7 +2022,6 @@ namespace WindowsTweaks.Launcher
         private CheckBox _animChk;
         private CheckBox _startupChk;
         private CheckBox _disableNativeHostsChk;
-        private bool _suppressStartupPrompt;
         private ComboBox _posCombo;
         private ComboBox _leftWidgetCombo;
         private ComboBox _rightWidgetCombo;
@@ -2093,16 +2092,16 @@ namespace WindowsTweaks.Launcher
             _shellChk = AddToggleCard(stack, "Shell command prefix (> cmd)", "Run PowerShell commands directly using '>' prefix.", _cfg.EnableShellPrefix);
             _webChk = AddToggleCard(stack, "Web search prefix (? query)", "Search the web in your default browser using '?' prefix.", _cfg.EnableWebSearchPrefix);
             _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
-            _disableNativeHostsChk = AddToggleCard(stack, "Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Stops Windows native Search/Start processes while enabled; re-enabled automatically on uninstall.", NativeHostsManager.IsDisabled());
+            _disableNativeHostsChk = AddToggleCard(stack, "[Experimental] Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Unreliable on Win11: IFEO kills SearchHost, but StartMenuExperienceHost respawns via UWP/taskbar Start button; restores on uninstall.", NativeHostsManager.IsDisabled());
             _startupChk.Checked += delegate
             {
-                if (_suppressStartupPrompt || _disableNativeHostsChk.IsChecked == true) return;
+                if (_disableNativeHostsChk.IsChecked == true) return;
                 MessageBoxResult r = MessageBox.Show(
                     this,
-                    "Also kill and disable Windows' built-in SearchHost.exe and StartMenuExperienceHost.exe?\n\n" +
-                    "- Requires Administrator (UAC) approval when saving.\n" +
-                    "- Both will be re-enabled automatically when you disable startup or uninstall.",
-                    "Disable Native Start & Search Hosts?",
+                    "[Experimental] Also try to kill and disable SearchHost.exe and StartMenuExperienceHost.exe?\n\n" +
+                    "- Note: On Windows 11, SearchHost may stay off, but StartMenuExperienceHost typically respawns via UWP/taskbar Start button.\n" +
+                    "- Requires Administrator (UAC) approval on save; restored automatically on disable/uninstall.",
+                    "Disable Native Start & Search Hosts? [Experimental]",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
                 if (r == MessageBoxResult.Yes)
@@ -2112,7 +2111,6 @@ namespace WindowsTweaks.Launcher
             };
             _startupChk.Unchecked += delegate
             {
-                if (_suppressStartupPrompt) return;
                 if (_disableNativeHostsChk.IsChecked == true)
                 {
                     _disableNativeHostsChk.IsChecked = false;

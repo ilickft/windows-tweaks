@@ -3,6 +3,11 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.3.1 — Mark Native Host Blocking as Experimental
+
+### Changed
+- Labeled the optional `SearchHost.exe` / `StartMenuExperienceHost.exe` IFEO blocker as **`[Experimental]`** across Settings GUI, CLI, and README, noting that Windows 11 packaged UWP/taskbar activation respawns `StartMenuExperienceHost.exe`.
+
 ## v1.3.0 — Optional Native Start/Search Host Disable & Restore
 
 ### Added
