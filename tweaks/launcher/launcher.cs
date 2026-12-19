@@ -1,0 +1,2799 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace WindowsTweaks.Launcher
+{
+    internal static class Native
+    {
+        public const int WH_KEYBOARD_LL = 13;
+        public const int WM_KEYDOWN = 0x0100;
+        public const int WM_KEYUP = 0x0101;
+        public const int WM_SYSKEYDOWN = 0x0104;
+        public const int WM_SYSKEYUP = 0x0105;
+        public const int WM_SYSCOMMAND = 0x0112;
+        public const int WM_QUIT = 0x0012;
+
+        public const int VK_SHIFT = 0x10;
+        public const int VK_CONTROL = 0x11;
+        public const int VK_MENU = 0x12;
+        public const int VK_LWIN = 0x5B;
+        public const int VK_RWIN = 0x5C;
+        public const int VK_LSHIFT = 0xA0;
+        public const int VK_RSHIFT = 0xA1;
+        public const int VK_LCONTROL = 0xA2;
+        public const int VK_RCONTROL = 0xA3;
+        public const int VK_LMENU = 0xA4;
+        public const int VK_RMENU = 0xA5;
+        public const ushort VK_MASK = 0xFF;
+
+        public const uint INPUT_KEYBOARD = 1;
+        public const uint KEYEVENTF_KEYUP = 0x0002;
+        public const uint LLKHF_ALTDOWN = 0x20;
+
+        public const int GWL_EXSTYLE = -20;
+        public const long WS_EX_TOOLWINDOW = 0x00000080L;
+        public const long WS_EX_APPWINDOW = 0x00040000L;
+        public const long WS_EX_NOACTIVATE = 0x08000000L;
+        public const uint GW_OWNER = 4;
+        public const int DWMWA_CLOAKED = 14;
+        public const int SW_RESTORE = 9;
+        public const int SC_MONITORPOWER = 0xF170;
+        public const uint ASFW_ANY = 0xFFFFFFFF;
+        public const uint ATTACH_PARENT_PROCESS = 0xFFFFFFFF;
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        public static readonly IntPtr HWND_BROADCAST = new IntPtr(0xFFFF);
+        public static readonly IntPtr MY_EXTRA_INFO = new IntPtr(0x57544C4E); // "WTLN"
+
+        public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT { public int x; public int y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public POINT pt;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        public struct INPUTUNION
+        {
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public long p0;
+            [FieldOffset(8)] public long p1;
+            [FieldOffset(16)] public long p2;
+            [FieldOffset(24)] public long p3;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct INPUT
+        {
+            public uint type;
+            public INPUTUNION u;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MONITORINFO
+        {
+            public uint cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FILETIME
+        {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct OSVERSIONINFOEXW
+        {
+            public uint dwOSVersionInfoSize;
+            public uint dwMajorVersion;
+            public uint dwMinorVersion;
+            public uint dwBuildNumber;
+            public uint dwPlatformId;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string szCSDVersion;
+            public ushort wServicePackMajor;
+            public ushort wServicePackMinor;
+            public ushort wSuiteMask;
+            public byte wProductType;
+            public byte wReserved;
+        }
+
+        [DllImport("ntdll.dll")]
+        public static extern int RtlGetVersion(ref OSVERSIONINFOEXW info);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll")]
+        public static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr min, IntPtr max);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool AttachConsole(uint dwProcessId);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool GetSystemTimes(out FILETIME idleTime, out FILETIME kernelTime, out FILETIME userTime);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll")]
+        public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint SendInput(uint nInputs, [MarshalAs(UnmanagedType.LPArray), In] INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        public static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max);
+
+        [DllImport("user32.dll")]
+        public static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max, uint remove);
+
+        [DllImport("user32.dll")]
+        public static extern bool TranslateMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        public static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetShellWindow();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern int GetWindowTextLength(IntPtr hWnd);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+        private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        public static long GetWindowLongPtr(IntPtr hWnd, int nIndex)
+        {
+            return IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex).ToInt64() : GetWindowLong32(hWnd, nIndex);
+        }
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("user32.dll")]
+        public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool LockWorkStation();
+
+        [DllImport("user32.dll")]
+        public static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetColorizationColor(out uint pcrColorization, [MarshalAs(UnmanagedType.Bool)] out bool pfOpaqueBlend);
+
+        public static uint GetWindowsBuildNumber()
+        {
+            OSVERSIONINFOEXW osvi = new OSVERSIONINFOEXW();
+            osvi.dwOSVersionInfoSize = (uint)Marshal.SizeOf(typeof(OSVERSIONINFOEXW));
+            if (RtlGetVersion(ref osvi) == 0) return osvi.dwBuildNumber;
+            return (uint)Environment.OSVersion.Version.Build;
+        }
+
+        public static void TrimWorkingSet()
+        {
+            try { SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1)); }
+            catch { }
+        }
+
+        public static string GetProcessExePath(uint pid)
+        {
+            IntPtr h = OpenProcess(0x1000 /*PROCESS_QUERY_LIMITED_INFORMATION*/, false, pid);
+            if (h == IntPtr.Zero) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(512);
+                uint sz = (uint)sb.Capacity;
+                if (QueryFullProcessImageName(h, 0, sb, ref sz))
+                {
+                    return sb.ToString();
+                }
+            }
+            catch { }
+            finally { CloseHandle(h); }
+            return "";
+        }
+    }
+
+    // Minimal COM Interop for Virtual Desktop switching when activating windows across desktops
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("6D5140C1-7436-11CE-8034-00AA006009FA")]
+    internal interface IServiceProvider10
+    {
+        [PreserveSig]
+        int QueryService(ref Guid guidService, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppvObject);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9")]
+    internal interface IObjectArray
+    {
+        void GetCount(out uint count);
+        [PreserveSig]
+        int GetAt(uint index, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object obj);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B")]
+    internal interface IVirtualDesktopManager
+    {
+        [PreserveSig]
+        int IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow, [MarshalAs(UnmanagedType.Bool)] out bool onCurrentDesktop);
+        [PreserveSig]
+        int GetWindowDesktopId(IntPtr topLevelWindow, out Guid desktopId);
+        [PreserveSig]
+        int MoveWindowToDesktop(IntPtr topLevelWindow, ref Guid desktopId);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("3F07F4BE-B107-441A-AF0F-39D82529072C")]
+    internal interface IVirtualDesktop24H2
+    {
+        bool IsViewVisible(IntPtr view);
+        Guid GetId();
+        IntPtr GetName();
+        IntPtr GetWallpaperPath();
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("53F5CA0B-158F-4124-900C-057158060B27")]
+    internal interface IVirtualDesktopManagerInternal24H2
+    {
+        int GetCount();
+        void MoveViewToDesktop(IntPtr view, IVirtualDesktop24H2 desktop);
+        bool CanViewMoveDesktops(IntPtr view);
+        IVirtualDesktop24H2 GetCurrentDesktop();
+        void GetDesktops(out IObjectArray desktops);
+        [PreserveSig]
+        int GetAdjacentDesktop(IVirtualDesktop24H2 from, int direction, out IVirtualDesktop24H2 desktop);
+        void SwitchDesktop(IVirtualDesktop24H2 desktop);
+        void SwitchDesktopAndMoveForegroundView(IVirtualDesktop24H2 desktop);
+        IVirtualDesktop24H2 CreateDesktop();
+        void MoveDesktop(IVirtualDesktop24H2 desktop, int nIndex);
+        void RemoveDesktop(IVirtualDesktop24H2 desktop, IVirtualDesktop24H2 fallback);
+        IVirtualDesktop24H2 FindDesktop(ref Guid desktopId);
+        void GetDesktopSwitchIncludeExcludeViews(IVirtualDesktop24H2 desktop, out IObjectArray u1, out IObjectArray u2);
+        void SetDesktopName(IVirtualDesktop24H2 desktop, IntPtr name);
+        void SetDesktopWallpaper(IVirtualDesktop24H2 desktop, IntPtr path);
+        void UpdateWallpaperPathForAllDesktops(IntPtr path);
+        void CopyDesktopState(IntPtr v0, IntPtr v1);
+        void CreateRemoteDesktop(IntPtr path, out IVirtualDesktop24H2 desktop);
+        void SwitchRemoteDesktop(IVirtualDesktop24H2 desktop, int switchType);
+        void SwitchDesktopWithAnimation(IVirtualDesktop24H2 desktop);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("53F5CA0B-158F-4124-900C-057158060B27")]
+    internal interface IVirtualDesktopManagerInternal23H2
+    {
+        int GetCount();
+        void MoveViewToDesktop(IntPtr view, IVirtualDesktop24H2 desktop);
+        bool CanViewMoveDesktops(IntPtr view);
+        IVirtualDesktop24H2 GetCurrentDesktop();
+        void GetDesktops(out IObjectArray desktops);
+        [PreserveSig]
+        int GetAdjacentDesktop(IVirtualDesktop24H2 from, int direction, out IVirtualDesktop24H2 desktop);
+        void SwitchDesktop(IVirtualDesktop24H2 desktop);
+        IVirtualDesktop24H2 CreateDesktop();
+        void MoveDesktop(IVirtualDesktop24H2 desktop, int nIndex);
+        void RemoveDesktop(IVirtualDesktop24H2 desktop, IVirtualDesktop24H2 fallback);
+        IVirtualDesktop24H2 FindDesktop(ref Guid desktopId);
+        void GetDesktopSwitchIncludeExcludeViews(IVirtualDesktop24H2 desktop, out IObjectArray u1, out IObjectArray u2);
+        void SetDesktopName(IVirtualDesktop24H2 desktop, IntPtr name);
+        void SetDesktopWallpaper(IVirtualDesktop24H2 desktop, IntPtr path);
+        void UpdateWallpaperPathForAllDesktops(IntPtr path);
+        void CopyDesktopState(IntPtr v0, IntPtr v1);
+        void CreateRemoteDesktop(IntPtr path, out IVirtualDesktop24H2 desktop);
+        void SwitchRemoteDesktop(IVirtualDesktop24H2 desktop, int switchType);
+        void SwitchDesktopWithAnimation(IVirtualDesktop24H2 desktop);
+    }
+
+    internal static class DesktopBridge
+    {
+        private static readonly Guid CLSID_ImmersiveShell = new Guid("C2F03A33-21F5-47FA-B4BB-156362A2F239");
+        private static readonly Guid CLSID_VDMgrInternal = new Guid("C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B");
+        private static readonly Guid IID_VDMgrInternal = new Guid("53F5CA0B-158F-4124-900C-057158060B27");
+        private static readonly Guid IID_IVirtualDesktop = new Guid("3F07F4BE-B107-441A-AF0F-39D82529072C");
+        private static readonly Guid CLSID_VDManager = new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A");
+
+        private static readonly bool Is24H2 = Native.GetWindowsBuildNumber() >= 26100;
+
+        public static Dictionary<Guid, int> GetDesktopOrderMap(out Guid currentDesktopId)
+        {
+            currentDesktopId = Guid.Empty;
+            Dictionary<Guid, int> map = new Dictionary<Guid, int>();
+            try
+            {
+                IServiceProvider10 sp = (IServiceProvider10)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_ImmersiveShell));
+                Guid svc = CLSID_VDMgrInternal;
+                Guid iid = IID_VDMgrInternal;
+                object raw;
+                if (sp.QueryService(ref svc, ref iid, out raw) != 0 || raw == null) return map;
+
+                IVirtualDesktop24H2 cur = Is24H2 ? ((IVirtualDesktopManagerInternal24H2)raw).GetCurrentDesktop() : ((IVirtualDesktopManagerInternal23H2)raw).GetCurrentDesktop();
+                if (cur != null) currentDesktopId = cur.GetId();
+
+                IObjectArray arr;
+                if (Is24H2) ((IVirtualDesktopManagerInternal24H2)raw).GetDesktops(out arr);
+                else ((IVirtualDesktopManagerInternal23H2)raw).GetDesktops(out arr);
+
+                if (arr != null)
+                {
+                    try
+                    {
+                        uint cnt;
+                        arr.GetCount(out cnt);
+                        Guid vdIid = IID_IVirtualDesktop;
+                        for (uint i = 0; i < cnt; i++)
+                        {
+                            object dObj;
+                            if (arr.GetAt(i, ref vdIid, out dObj) == 0 && dObj != null)
+                            {
+                                map[((IVirtualDesktop24H2)dObj).GetId()] = (int)i + 1;
+                            }
+                        }
+                    }
+                    finally { Marshal.ReleaseComObject(arr); }
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        public static void ActivateWindow(IntPtr hwnd, bool animateSwitch)
+        {
+            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return;
+
+            try
+            {
+                IVirtualDesktopManager pub = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_VDManager));
+                bool onCurrent;
+                if (pub.IsWindowOnCurrentVirtualDesktop(hwnd, out onCurrent) == 0 && !onCurrent)
+                {
+                    Guid targetDesk;
+                    if (pub.GetWindowDesktopId(hwnd, out targetDesk) == 0 && targetDesk != Guid.Empty)
+                    {
+                        IServiceProvider10 sp = (IServiceProvider10)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_ImmersiveShell));
+                        Guid svc = CLSID_VDMgrInternal;
+                        Guid iid = IID_VDMgrInternal;
+                        object raw;
+                        if (sp.QueryService(ref svc, ref iid, out raw) == 0 && raw != null)
+                        {
+                            if (Is24H2)
+                            {
+                                IVirtualDesktopManagerInternal24H2 mgr = (IVirtualDesktopManagerInternal24H2)raw;
+                                IVirtualDesktop24H2 d = mgr.FindDesktop(ref targetDesk);
+                                if (d != null)
+                                {
+                                    if (animateSwitch) mgr.SwitchDesktopWithAnimation(d);
+                                    else mgr.SwitchDesktop(d);
+                                    Thread.Sleep(animateSwitch ? 200 : 20);
+                                }
+                            }
+                            else
+                            {
+                                IVirtualDesktopManagerInternal23H2 mgr = (IVirtualDesktopManagerInternal23H2)raw;
+                                IVirtualDesktop24H2 d = mgr.FindDesktop(ref targetDesk);
+                                if (d != null)
+                                {
+                                    if (animateSwitch) mgr.SwitchDesktopWithAnimation(d);
+                                    else mgr.SwitchDesktop(d);
+                                    Thread.Sleep(animateSwitch ? 200 : 20);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (Native.IsIconic(hwnd))
+            {
+                Native.ShowWindow(hwnd, Native.SW_RESTORE);
+            }
+
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == hwnd) return;
+
+            uint fgPid;
+            uint fgTid = fg != IntPtr.Zero ? Native.GetWindowThreadProcessId(fg, out fgPid) : 0;
+            uint curTid = Native.GetCurrentThreadId();
+            bool attached = false;
+            try
+            {
+                if (fgTid != 0 && fgTid != curTid) attached = Native.AttachThreadInput(curTid, fgTid, true);
+                Native.AllowSetForegroundWindow(Native.ASFW_ANY);
+                Native.BringWindowToTop(hwnd);
+                Native.SetForegroundWindow(hwnd);
+            }
+            finally
+            {
+                if (attached) Native.AttachThreadInput(curTid, fgTid, false);
+            }
+        }
+    }
+
+    internal sealed class LauncherConfig
+    {
+        public bool ReplaceStartMenu = true;
+        public string AltHotkey = "";
+        public bool IncludeMinimized = true;
+        public bool IncludeOtherDesktops = true;
+        public int MaxResults = 9;
+        public string Position = "Top"; // Top | Center
+        public string LeftWidget = "None"; // None | Clock | SystemStats | QuickActions | PinnedApps | Note
+        public string RightWidget = "None";
+        public string CustomNote = "Quick scratchpad\n- Edit in Launcher Settings";
+        public List<string> PinnedApps = new List<string>();
+        public bool EnableCalculator = true;
+        public bool EnableShellPrefix = true;
+        public bool EnableWebSearchPrefix = true;
+        public bool AnimateDesktopSwitch = true;
+
+        public static string DefaultConfigPath()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string sibling = System.IO.Path.Combine(baseDir, "launcher.json");
+            if (File.Exists(sibling)) return sibling;
+
+            string parent = System.IO.Path.GetFullPath(System.IO.Path.Combine(baseDir, ".."));
+            string parentCfg = System.IO.Path.Combine(parent, "config");
+            if (Directory.Exists(parentCfg)) return System.IO.Path.Combine(parentCfg, "launcher.json");
+
+            string localCfg = System.IO.Path.Combine(baseDir, "config");
+            if (Directory.Exists(localCfg)) return System.IO.Path.Combine(localCfg, "launcher.json");
+
+            return sibling;
+        }
+
+        public static LauncherConfig LoadOrSeed(string path)
+        {
+            LauncherConfig cfg = new LauncherConfig();
+            cfg.PinnedApps.Add("wt.exe");
+            cfg.PinnedApps.Add("explorer.exe");
+            cfg.PinnedApps.Add("ms-settings:");
+            cfg.PinnedApps.Add("notepad.exe");
+
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                Save(path, cfg);
+                return cfg;
+            }
+
+            try
+            {
+                string json = File.ReadAllText(path, Encoding.UTF8);
+                LauncherConfig parsed = ParseJson(json);
+                if (parsed != null) return parsed;
+            }
+            catch { }
+            return cfg;
+        }
+
+        public static void Save(string path, LauncherConfig cfg)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            string dir = System.IO.Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("{");
+            AppendBool(sb, "replaceStartMenu", cfg.ReplaceStartMenu, true);
+            AppendStr(sb, "altHotkey", cfg.AltHotkey, true);
+            AppendBool(sb, "includeMinimized", cfg.IncludeMinimized, true);
+            AppendBool(sb, "includeOtherDesktops", cfg.IncludeOtherDesktops, true);
+            AppendInt(sb, "maxResults", cfg.MaxResults, true);
+            AppendStr(sb, "position", cfg.Position, true);
+            AppendStr(sb, "leftWidget", cfg.LeftWidget, true);
+            AppendStr(sb, "rightWidget", cfg.RightWidget, true);
+            AppendStr(sb, "customNote", cfg.CustomNote, true);
+            AppendBool(sb, "enableCalculator", cfg.EnableCalculator, true);
+            AppendBool(sb, "enableShellPrefix", cfg.EnableShellPrefix, true);
+            AppendBool(sb, "enableWebSearchPrefix", cfg.EnableWebSearchPrefix, true);
+            AppendBool(sb, "animateDesktopSwitch", cfg.AnimateDesktopSwitch, true);
+
+            sb.Append("  \"pinnedApps\": [");
+            for (int i = 0; i < cfg.PinnedApps.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('"').Append(Escape(cfg.PinnedApps[i] ?? "")).Append('"');
+            }
+            sb.AppendLine("]");
+            sb.AppendLine("}");
+
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
+        }
+
+        private static void AppendStr(StringBuilder sb, string k, string v, bool comma)
+        {
+            sb.Append("  \"").Append(k).Append("\": \"").Append(Escape(v ?? "")).Append('"');
+            if (comma) sb.Append(',');
+            sb.AppendLine();
+        }
+        private static void AppendBool(StringBuilder sb, string k, bool v, bool comma)
+        {
+            sb.Append("  \"").Append(k).Append("\": ").Append(v ? "true" : "false");
+            if (comma) sb.Append(',');
+            sb.AppendLine();
+        }
+        private static void AppendInt(StringBuilder sb, string k, int v, bool comma)
+        {
+            sb.Append("  \"").Append(k).Append("\": ").Append(v);
+            if (comma) sb.Append(',');
+            sb.AppendLine();
+        }
+
+        private static string Escape(string s)
+        {
+            StringBuilder b = new StringBuilder(s.Length + 4);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '\\') b.Append("\\\\");
+                else if (c == '"') b.Append("\\\"");
+                else if (c == '\r') b.Append("\\r");
+                else if (c == '\n') b.Append("\\n");
+                else if (c == '\t') b.Append("\\t");
+                else b.Append(c);
+            }
+            return b.ToString();
+        }
+
+        private static LauncherConfig ParseJson(string s)
+        {
+            LauncherConfig cfg = new LauncherConfig();
+            int idx = 0;
+            SkipWs(s, ref idx);
+            if (idx >= s.Length || s[idx] != '{') return null;
+            idx++;
+
+            while (idx < s.Length)
+            {
+                SkipWs(s, ref idx);
+                if (idx >= s.Length || s[idx] == '}') break;
+                if (s[idx] == ',') { idx++; continue; }
+                string key = ReadString(s, ref idx);
+                SkipWs(s, ref idx);
+                if (idx < s.Length && s[idx] == ':') idx++;
+                SkipWs(s, ref idx);
+
+                if (idx < s.Length && s[idx] == '"')
+                {
+                    string v = ReadString(s, ref idx);
+                    switch (key)
+                    {
+                        case "altHotkey": cfg.AltHotkey = v; break;
+                        case "position": cfg.Position = v; break;
+                        case "leftWidget": cfg.LeftWidget = v; break;
+                        case "rightWidget": cfg.RightWidget = v; break;
+                        case "customNote": cfg.CustomNote = v; break;
+                    }
+                }
+                else if (idx < s.Length && s[idx] == '[')
+                {
+                    idx++;
+                    cfg.PinnedApps.Clear();
+                    while (idx < s.Length)
+                    {
+                        SkipWs(s, ref idx);
+                        if (idx >= s.Length || s[idx] == ']') { idx++; break; }
+                        if (s[idx] == ',') { idx++; continue; }
+                        if (s[idx] == '"') cfg.PinnedApps.Add(ReadString(s, ref idx));
+                        else break;
+                    }
+                }
+                else
+                {
+                    string tok = ReadToken(s, ref idx);
+                    bool b = string.Equals(tok, "true", StringComparison.OrdinalIgnoreCase);
+                    int num;
+                    switch (key)
+                    {
+                        case "replaceStartMenu": cfg.ReplaceStartMenu = b; break;
+                        case "includeMinimized": cfg.IncludeMinimized = b; break;
+                        case "includeOtherDesktops": cfg.IncludeOtherDesktops = b; break;
+                        case "enableCalculator": cfg.EnableCalculator = b; break;
+                        case "enableShellPrefix": cfg.EnableShellPrefix = b; break;
+                        case "enableWebSearchPrefix": cfg.EnableWebSearchPrefix = b; break;
+                        case "animateDesktopSwitch": cfg.AnimateDesktopSwitch = b; break;
+                        case "maxResults":
+                            if (int.TryParse(tok, out num) && num >= 3 && num <= 15) cfg.MaxResults = num;
+                            break;
+                    }
+                }
+            }
+            return cfg;
+        }
+
+        private static void SkipWs(string s, ref int idx) { while (idx < s.Length && char.IsWhiteSpace(s[idx])) idx++; }
+        private static string ReadToken(string s, ref int idx)
+        {
+            int st = idx;
+            while (idx < s.Length && s[idx] != ',' && s[idx] != '}' && !char.IsWhiteSpace(s[idx])) idx++;
+            return s.Substring(st, idx - st);
+        }
+        private static string ReadString(string s, ref int idx)
+        {
+            if (idx >= s.Length || s[idx] != '"') return "";
+            idx++;
+            StringBuilder sb = new StringBuilder();
+            while (idx < s.Length)
+            {
+                char c = s[idx++];
+                if (c == '"') break;
+                if (c == '\\' && idx < s.Length)
+                {
+                    char n = s[idx++];
+                    if (n == '\\') sb.Append('\\');
+                    else if (n == '"') sb.Append('"');
+                    else if (n == 'r') sb.Append('\r');
+                    else if (n == 'n') sb.Append('\n');
+                    else if (n == 't') sb.Append('\t');
+                    else sb.Append(n);
+                }
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+    }
+
+    internal enum LauncherItemKind
+    {
+        OpenWindow,
+        InstalledApp,
+        Calculator,
+        ShellCommand,
+        WebSearch
+    }
+
+    internal sealed class LauncherItem
+    {
+        public LauncherItemKind Kind;
+        public string Title = "";
+        public string Subtitle = "";
+        public string Target = ""; // Executable, AUMID, math result, or command
+        public IntPtr WindowHandle = IntPtr.Zero;
+        public bool IsMinimized;
+        public bool IsOtherDesktop;
+        public int DesktopNumber;
+        public ImageSource IconImage;
+        public string FallbackGlyph = "\uE737";
+        public int Score;
+    }
+
+    internal static class MathEvaluator
+    {
+        public static bool TryEvaluate(string expr, out double result)
+        {
+            result = 0;
+            if (string.IsNullOrWhiteSpace(expr)) return false;
+            try
+            {
+                int pos = 0;
+                double val = ParseExpr(expr, ref pos);
+                SkipWs(expr, ref pos);
+                if (pos != expr.Length || double.IsNaN(val) || double.IsInfinity(val)) return false;
+                result = val;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static void SkipWs(string s, ref int p) { while (p < s.Length && char.IsWhiteSpace(s[p])) p++; }
+
+        private static double ParseExpr(string s, ref int p)
+        {
+            double v = ParseTerm(s, ref p);
+            while (true)
+            {
+                SkipWs(s, ref p);
+                if (p < s.Length && s[p] == '+') { p++; v += ParseTerm(s, ref p); }
+                else if (p < s.Length && s[p] == '-') { p++; v -= ParseTerm(s, ref p); }
+                else break;
+            }
+            return v;
+        }
+
+        private static double ParseTerm(string s, ref int p)
+        {
+            double v = ParsePower(s, ref p);
+            while (true)
+            {
+                SkipWs(s, ref p);
+                if (p < s.Length && s[p] == '*') { p++; v *= ParsePower(s, ref p); }
+                else if (p < s.Length && s[p] == '/')
+                {
+                    p++;
+                    double d = ParsePower(s, ref p);
+                    if (d == 0) throw new DivideByZeroException();
+                    v /= d;
+                }
+                else if (p < s.Length && s[p] == '%') { p++; v %= ParsePower(s, ref p); }
+                else break;
+            }
+            return v;
+        }
+
+        private static double ParsePower(string s, ref int p)
+        {
+            double v = ParseFactor(s, ref p);
+            SkipWs(s, ref p);
+            if (p < s.Length && s[p] == '^') { p++; v = Math.Pow(v, ParsePower(s, ref p)); }
+            return v;
+        }
+
+        private static double ParseFactor(string s, ref int p)
+        {
+            SkipWs(s, ref p);
+            if (p < s.Length && s[p] == '+') { p++; return ParseFactor(s, ref p); }
+            if (p < s.Length && s[p] == '-') { p++; return -ParseFactor(s, ref p); }
+            if (p < s.Length && s[p] == '(')
+            {
+                p++;
+                double v = ParseExpr(s, ref p);
+                SkipWs(s, ref p);
+                if (p >= s.Length || s[p] != ')') throw new FormatException();
+                p++;
+                return v;
+            }
+            int st = p;
+            bool hasDot = false;
+            while (p < s.Length && (char.IsDigit(s[p]) || (s[p] == '.' && !hasDot)))
+            {
+                if (s[p] == '.') hasDot = true;
+                p++;
+            }
+            if (p == st) throw new FormatException();
+            return double.Parse(s.Substring(st, p - st), System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal static class SystemProviders
+    {
+        private static readonly Dictionary<string, ImageSource> IconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+        private static List<LauncherItem> _cachedApps = new List<LauncherItem>();
+        private static DateTime _lastAppIndexUtc = DateTime.MinValue;
+        private static readonly object AppLock = new object();
+
+        public static ImageSource GetExeIcon(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            ImageSource cached;
+            lock (IconCache)
+            {
+                if (IconCache.TryGetValue(path, out cached)) return cached;
+            }
+            if (!File.Exists(path)) return null;
+
+            try
+            {
+                using (Icon ico = Icon.ExtractAssociatedIcon(path))
+                {
+                    if (ico != null)
+                    {
+                        BitmapSource src = Imaging.CreateBitmapSourceFromHIcon(
+                            ico.Handle,
+                            Int32Rect.Empty,
+                            BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                        src.Freeze();
+                        lock (IconCache) { IconCache[path] = src; }
+                        return src;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static List<LauncherItem> GetOpenWindows(LauncherConfig cfg, IntPtr selfHwnd)
+        {
+            List<LauncherItem> result = new List<LauncherItem>();
+            Guid curDesk;
+            Dictionary<Guid, int> deskMap = DesktopBridge.GetDesktopOrderMap(out curDesk);
+
+            IVirtualDesktopManager pubVd = null;
+            try { pubVd = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"))); }
+            catch { }
+
+            Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                if (hwnd == selfHwnd || !Native.IsWindowVisible(hwnd)) return true;
+                if (hwnd == Native.GetShellWindow()) return true;
+
+                long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+                if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return true;
+                if ((ex & Native.WS_EX_NOACTIVATE) != 0) return true;
+                if (Native.GetWindow(hwnd, Native.GW_OWNER) != IntPtr.Zero && (ex & Native.WS_EX_APPWINDOW) == 0) return true;
+
+                StringBuilder clsSb = new StringBuilder(64);
+                Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
+                string cls = clsSb.ToString();
+                if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
+                    cls == "Progman" || cls == "WorkerW" || cls == "ForegroundStaging" ||
+                    cls == "Windows.UI.Core.CoreWindow" || cls == "ApplicationManager_DesktopShellWindow")
+                {
+                    return true;
+                }
+
+                int titleLen = Native.GetWindowTextLength(hwnd);
+                if (titleLen == 0) return true;
+                StringBuilder titleSb = new StringBuilder(titleLen + 2);
+                Native.GetWindowText(hwnd, titleSb, titleSb.Capacity);
+                string title = titleSb.ToString().Trim();
+                if (title.Length == 0) return true;
+
+                bool isMin = Native.IsIconic(hwnd);
+                if (isMin && !cfg.IncludeMinimized) return true;
+
+                int cloaked = 0;
+                Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out cloaked, 4);
+                if ((cloaked & 0x5) != 0 && !isMin) return true; // Suspended/hidden UWP frame
+
+                bool otherDesk = false;
+                int deskNum = 1;
+                if (pubVd != null)
+                {
+                    Guid wDesk;
+                    if (pubVd.GetWindowDesktopId(hwnd, out wDesk) == 0 && wDesk != Guid.Empty)
+                    {
+                        if (curDesk != Guid.Empty && wDesk != curDesk)
+                        {
+                            if (!cfg.IncludeOtherDesktops) return true;
+                            otherDesk = true;
+                        }
+                        int dIdx;
+                        if (deskMap.TryGetValue(wDesk, out dIdx)) deskNum = dIdx;
+                    }
+                }
+
+                uint pid;
+                Native.GetWindowThreadProcessId(hwnd, out pid);
+                string procName = "";
+                string exePath = Native.GetProcessExePath(pid);
+                if (!string.IsNullOrEmpty(exePath))
+                {
+                    procName = System.IO.Path.GetFileNameWithoutExtension(exePath);
+                }
+
+                List<string> tags = new List<string>();
+                if (!string.IsNullOrEmpty(procName)) tags.Add(procName);
+                tags.Add(isMin ? "Minimized" : "Open Window");
+                if (otherDesk) tags.Add("Desktop " + deskNum);
+
+                LauncherItem item = new LauncherItem();
+                item.Kind = LauncherItemKind.OpenWindow;
+                item.Title = title;
+                item.Subtitle = string.Join(" · ", tags.ToArray());
+                item.Target = exePath;
+                item.WindowHandle = hwnd;
+                item.IsMinimized = isMin;
+                item.IsOtherDesktop = otherDesk;
+                item.DesktopNumber = deskNum;
+                item.IconImage = GetExeIcon(exePath);
+                item.FallbackGlyph = "\uE737";
+                result.Add(item);
+                return true;
+            }, IntPtr.Zero);
+
+            // Order: current desktop unminimized -> current desktop minimized -> other desktops
+            result.Sort(delegate(LauncherItem a, LauncherItem b)
+            {
+                int ra = (a.IsOtherDesktop ? 2 : (a.IsMinimized ? 1 : 0));
+                int rb = (b.IsOtherDesktop ? 2 : (b.IsMinimized ? 1 : 0));
+                return ra.CompareTo(rb);
+            });
+            return result;
+        }
+
+        public static List<LauncherItem> GetInstalledApps(bool forceRefresh)
+        {
+            lock (AppLock)
+            {
+                if (!forceRefresh && _cachedApps.Count > 0 && (DateTime.UtcNow - _lastAppIndexUtc).TotalMinutes < 5)
+                {
+                    return new List<LauncherItem>(_cachedApps);
+                }
+            }
+
+            List<LauncherItem> indexed = IndexAppsFolder();
+            lock (AppLock)
+            {
+                _cachedApps = indexed;
+                _lastAppIndexUtc = DateTime.UtcNow;
+                return new List<LauncherItem>(_cachedApps);
+            }
+        }
+
+        private static List<LauncherItem> IndexAppsFolder()
+        {
+            List<LauncherItem> list = new List<LauncherItem>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                Type shellType = Type.GetTypeFromProgID("Shell.Application");
+                object shell = Activator.CreateInstance(shellType);
+                object folder = shellType.InvokeMember("NameSpace", BindingFlags.InvokeMethod, null, shell,
+                    new object[] { "shell:::{4234d49b-0245-4df3-b780-3893943456e1}" });
+
+                if (folder != null)
+                {
+                    object items = folder.GetType().InvokeMember("Items", BindingFlags.InvokeMethod, null, folder, null);
+                    int count = (int)items.GetType().InvokeMember("Count", BindingFlags.GetProperty, null, items, null);
+                    for (int i = 0; i < count; i++)
+                    {
+                        object it = items.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, items, new object[] { i });
+                        if (it == null) continue;
+                        string name = (string)it.GetType().InvokeMember("Name", BindingFlags.GetProperty, null, it, null);
+                        string path = (string)it.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, it, null);
+                        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
+                        if (!seen.Add(name + "|" + path)) continue;
+
+                        LauncherItem item = new LauncherItem();
+                        item.Kind = LauncherItemKind.InstalledApp;
+                        item.Title = name.Trim();
+                        item.Subtitle = path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? "Application" : "App";
+                        item.Target = path;
+                        if (File.Exists(path)) item.IconImage = GetExeIcon(path);
+                        item.FallbackGlyph = "\uE71D";
+                        list.Add(item);
+                    }
+                }
+            }
+            catch { }
+
+            list.Sort(delegate(LauncherItem a, LauncherItem b)
+            {
+                return string.Compare(a.Title, b.Title, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+    }
+
+    internal static class WinTheme
+    {
+        public static bool IsDark { get; private set; }
+        public static System.Windows.Media.Color AccentColor { get; private set; }
+        public static System.Windows.Media.Color AccentTextColor { get; private set; }
+
+        public static void Refresh(ResourceDictionary res)
+        {
+            IsDark = ReadIsDarkMode();
+            AccentColor = ReadAccentColor(IsDark);
+            double lum = (0.299 * AccentColor.R + 0.587 * AccentColor.G + 0.114 * AccentColor.B) / 255.0;
+            AccentTextColor = lum > 0.58 ? System.Windows.Media.Color.FromRgb(16, 16, 16) : Colors.White;
+
+            if (IsDark)
+            {
+                res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 32, 32));
+                res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(225, 36, 36, 36));
+                res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 45, 45, 45));
+                res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 58, 58, 58));
+                res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(195, 72, 72, 72));
+                res["SubtleBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 54, 54, 54));
+                res["SubtleHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 70, 70, 70));
+                res["InputBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(45, 45, 45));
+                res["InputBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(78, 78, 78));
+                res["KeycapBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(58, 58, 58));
+                res["KeycapBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(86, 86, 86));
+                res["SelectedBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(95, 255, 255, 255));
+                res["TextPrimary"] = new SolidColorBrush(Colors.White);
+                res["TextSecondary"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(205, 205, 205));
+                res["TextMuted"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 148, 148));
+                res["DividerBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(75, 255, 255, 255));
+                res["SuccessBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(108, 203, 95));
+            }
+            else
+            {
+                res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(243, 243, 243));
+                res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(238, 249, 249, 249));
+                res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(248, 255, 255, 255));
+                res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 244, 244));
+                res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(224, 224, 224));
+                res["SubtleBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 245, 245));
+                res["SubtleHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(234, 234, 234));
+                res["InputBg"] = new SolidColorBrush(Colors.White);
+                res["InputBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(204, 204, 204));
+                res["KeycapBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 242, 242));
+                res["KeycapBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(208, 208, 208));
+                res["SelectedBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(28, 0, 0, 0));
+                res["TextPrimary"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(26, 26, 26));
+                res["TextSecondary"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(90, 90, 90));
+                res["TextMuted"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(122, 122, 122));
+                res["DividerBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(36, 0, 0, 0));
+                res["SuccessBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(15, 123, 15));
+            }
+
+            res["AccentBrush"] = new SolidColorBrush(AccentColor);
+            res["AccentHoverBrush"] = new SolidColorBrush(Blend(AccentColor, IsDark ? Colors.Black : Colors.White, 0.14));
+            res["AccentTextBrush"] = new SolidColorBrush(AccentTextColor);
+        }
+
+        public static void ApplyBackdrop(Window w, Panel fallbackPanel, bool acrylic)
+        {
+            IntPtr hwnd = new WindowInteropHelper(w).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            int dark = IsDark ? 1 : 0;
+            Native.DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+
+            int corner = 2; // DWMWCP_ROUND
+            Native.DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
+
+            int backdrop = acrylic ? 3 : 2; // Acrylic or Mica
+            int hr = Native.DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int));
+            if (hr == 0)
+            {
+                w.Background = System.Windows.Media.Brushes.Transparent;
+                if (fallbackPanel != null) fallbackPanel.Background = System.Windows.Media.Brushes.Transparent;
+            }
+            else
+            {
+                System.Windows.Media.Brush fb = (System.Windows.Media.Brush)Application.Current.Resources["WindowFallbackBg"];
+                w.Background = fb;
+                if (fallbackPanel != null) fallbackPanel.Background = fb;
+            }
+        }
+
+        public static Style CreateButtonStyle(bool primary)
+        {
+            string bg = primary ? "{DynamicResource AccentBrush}" : "{DynamicResource SubtleBg}";
+            string hv = primary ? "{DynamicResource AccentHoverBrush}" : "{DynamicResource SubtleHoverBg}";
+            string fg = primary ? "{DynamicResource AccentTextBrush}" : "{DynamicResource TextPrimary}";
+            string bd = primary ? "{DynamicResource AccentBrush}" : "{DynamicResource CardBorder}";
+
+            return (Style)XamlReader.Parse(
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>" +
+                "  <Setter Property='Background' Value='" + bg + "'/>" +
+                "  <Setter Property='Foreground' Value='" + fg + "'/>" +
+                "  <Setter Property='BorderBrush' Value='" + bd + "'/>" +
+                "  <Setter Property='BorderThickness' Value='1'/>" +
+                "  <Setter Property='Padding' Value='12,6'/>" +
+                "  <Setter Property='FontSize' Value='13'/>" +
+                "  <Setter Property='Cursor' Value='Hand'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='Button'>" +
+                "        <Border x:Name='Bd' CornerRadius='5' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' Padding='{TemplateBinding Padding}'>" +
+                "          <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>" +
+                "        </Border>" +
+                "        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Background' Value='" + hv + "'/></Trigger></ControlTemplate.Triggers>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>");
+        }
+
+        public static Style CreateToggleStyle()
+        {
+            return (Style)XamlReader.Parse(
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='CheckBox'>" +
+                "  <Setter Property='Cursor' Value='Hand'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='CheckBox'>" +
+                "        <Grid Width='42' Height='22' Background='Transparent'>" +
+                "          <Border x:Name='Track' CornerRadius='11' BorderThickness='1' Background='{DynamicResource SubtleBg}' BorderBrush='{DynamicResource TextMuted}'/>" +
+                "          <Ellipse x:Name='Thumb' Width='12' Height='12' HorizontalAlignment='Left' VerticalAlignment='Center' Margin='5,0,0,0' Fill='{DynamicResource TextSecondary}'/>" +
+                "        </Grid>" +
+                "        <ControlTemplate.Triggers>" +
+                "          <Trigger Property='IsChecked' Value='True'>" +
+                "            <Setter TargetName='Track' Property='Background' Value='{DynamicResource AccentBrush}'/>" +
+                "            <Setter TargetName='Track' Property='BorderBrush' Value='{DynamicResource AccentBrush}'/>" +
+                "            <Setter TargetName='Thumb' Property='HorizontalAlignment' Value='Right'/>" +
+                "            <Setter TargetName='Thumb' Property='Margin' Value='0,0,5,0'/>" +
+                "            <Setter TargetName='Thumb' Property='Fill' Value='{DynamicResource AccentTextBrush}'/>" +
+                "          </Trigger>" +
+                "        </ControlTemplate.Triggers>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>");
+        }
+
+        public static Style CreateTextBoxStyle()
+        {
+            return (Style)XamlReader.Parse(
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>" +
+                "  <Setter Property='Background' Value='{DynamicResource InputBg}'/>" +
+                "  <Setter Property='Foreground' Value='{DynamicResource TextPrimary}'/>" +
+                "  <Setter Property='CaretBrush' Value='{DynamicResource TextPrimary}'/>" +
+                "  <Setter Property='BorderBrush' Value='{DynamicResource InputBorder}'/>" +
+                "  <Setter Property='BorderThickness' Value='1,1,1,1.5'/>" +
+                "  <Setter Property='Padding' Value='10,6'/>" +
+                "  <Setter Property='FontSize' Value='13'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='TextBox'>" +
+                "        <Border x:Name='Bd' CornerRadius='5' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'>" +
+                "          <ScrollViewer x:Name='PART_ContentHost' Margin='2,0' VerticalAlignment='Center'/>" +
+                "        </Border>" +
+                "        <ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Bd' Property='BorderBrush' Value='{DynamicResource AccentBrush}'/></Trigger></ControlTemplate.Triggers>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>");
+        }
+
+        public static Style CreateComboStyle()
+        {
+            return (Style)XamlReader.Parse(
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ComboBox'>" +
+                "  <Setter Property='Foreground' Value='{DynamicResource TextPrimary}'/>" +
+                "  <Setter Property='Background' Value='{DynamicResource InputBg}'/>" +
+                "  <Setter Property='BorderBrush' Value='{DynamicResource InputBorder}'/>" +
+                "  <Setter Property='FontSize' Value='13'/>" +
+                "  <Setter Property='Cursor' Value='Hand'/>" +
+                "  <Setter Property='ItemContainerStyle'>" +
+                "    <Setter.Value>" +
+                "      <Style TargetType='ComboBoxItem'>" +
+                "        <Setter Property='Foreground' Value='{DynamicResource TextPrimary}'/>" +
+                "        <Setter Property='Background' Value='Transparent'/>" +
+                "        <Setter Property='Padding' Value='10,6'/>" +
+                "        <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ComboBoxItem'>" +
+                "          <Border x:Name='Bd' CornerRadius='4' Margin='3,1' Padding='{TemplateBinding Padding}' Background='{TemplateBinding Background}'><ContentPresenter/></Border>" +
+                "          <ControlTemplate.Triggers><Trigger Property='IsHighlighted' Value='True'><Setter TargetName='Bd' Property='Background' Value='{DynamicResource SubtleHoverBg}'/></Trigger></ControlTemplate.Triggers>" +
+                "        </ControlTemplate></Setter.Value></Setter>" +
+                "      </Style>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='ComboBox'>" +
+                "        <Grid>" +
+                "          <ToggleButton Focusable='False' ClickMode='Press' IsChecked='{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'>" +
+                "            <ToggleButton.Template><ControlTemplate TargetType='ToggleButton'>" +
+                "              <Border x:Name='Bd' CornerRadius='5' Background='{DynamicResource InputBg}' BorderBrush='{DynamicResource InputBorder}' BorderThickness='1' Padding='10,6'>" +
+                "                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>" +
+                "                  <Path Grid.Column='1' Data='M 0,0 L 4,4 L 8,0' Stroke='{DynamicResource TextSecondary}' StrokeThickness='1.5' VerticalAlignment='Center' Margin='8,0,0,0'/>" +
+                "                </Grid>" +
+                "              </Border>" +
+                "              <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Background' Value='{DynamicResource SubtleHoverBg}'/></Trigger></ControlTemplate.Triggers>" +
+                "            </ControlTemplate></ToggleButton.Template>" +
+                "          </ToggleButton>" +
+                "          <ContentPresenter IsHitTestVisible='False' Content='{TemplateBinding SelectionBoxItem}' ContentTemplate='{TemplateBinding SelectionBoxItemTemplate}' Margin='10,6,28,6' VerticalAlignment='Center' HorizontalAlignment='Left'/>" +
+                "          <Popup Placement='Bottom' IsOpen='{TemplateBinding IsDropDownOpen}' AllowsTransparency='True' Focusable='False' PopupAnimation='Slide'>" +
+                "            <Border MinWidth='{TemplateBinding ActualWidth}' MaxHeight='220' Margin='0,2,0,0' CornerRadius='6' BorderThickness='1' Background='{DynamicResource InputBg}' BorderBrush='{DynamicResource CardBorder}' Padding='2,4'>" +
+                "              <ScrollViewer VerticalScrollBarVisibility='Auto'><StackPanel IsItemsHost='True'/></ScrollViewer>" +
+                "            </Border>" +
+                "          </Popup>" +
+                "        </Grid>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>");
+        }
+
+        private static bool ReadIsDarkMode()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    if (k != null)
+                    {
+                        object v = k.GetValue("AppsUseLightTheme");
+                        if (v != null) return Convert.ToInt32(v) == 0;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static System.Windows.Media.Color ReadAccentColor(bool isDark)
+        {
+            System.Windows.Media.Color baseColor = System.Windows.Media.Color.FromRgb(0, 120, 212);
+            bool found = false;
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM"))
+                {
+                    if (k != null)
+                    {
+                        object v = k.GetValue("AccentColor");
+                        if (v != null)
+                        {
+                            uint abgr = unchecked((uint)Convert.ToInt32(v));
+                            baseColor = System.Windows.Media.Color.FromRgb((byte)(abgr & 0xFF), (byte)((abgr >> 8) & 0xFF), (byte)((abgr >> 16) & 0xFF));
+                            found = true;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (!found)
+            {
+                try
+                {
+                    uint argb;
+                    bool op;
+                    if (Native.DwmGetColorizationColor(out argb, out op) == 0)
+                    {
+                        baseColor = System.Windows.Media.Color.FromRgb((byte)((argb >> 16) & 0xFF), (byte)((argb >> 8) & 0xFF), (byte)(argb & 0xFF));
+                        found = true;
+                    }
+                }
+                catch { }
+            }
+            if (!found) baseColor = SystemParameters.WindowGlassColor;
+
+            if (isDark)
+            {
+                double lum = (0.299 * baseColor.R + 0.587 * baseColor.G + 0.114 * baseColor.B) / 255.0;
+                if (lum < 0.52) baseColor = Blend(baseColor, Colors.White, 0.38);
+            }
+            return baseColor;
+        }
+
+        private static System.Windows.Media.Color Blend(System.Windows.Media.Color a, System.Windows.Media.Color b, double t)
+        {
+            return System.Windows.Media.Color.FromRgb(
+                (byte)Math.Max(0, Math.Min(255, a.R + (b.R - a.R) * t)),
+                (byte)Math.Max(0, Math.Min(255, a.G + (b.G - a.G) * t)),
+                (byte)Math.Max(0, Math.Min(255, a.B + (b.B - a.B) * t)));
+        }
+    }
+
+    internal sealed class WidgetPanelHost
+    {
+        private readonly Border _container;
+        private readonly StackPanel _body;
+        private TextBlock _clockTime;
+        private TextBlock _clockDate;
+        private TextBlock _cpuText;
+        private TextBlock _ramText;
+        private string _kind = "None";
+
+        private ulong _prevIdle, _prevKern, _prevUser;
+
+        public WidgetPanelHost(bool isLeft)
+        {
+            _container = new Border
+            {
+                Width = 225,
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = isLeft ? new Thickness(0, 0, 10, 0) : new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Visibility = Visibility.Collapsed
+            };
+            _container.SetResourceReference(Border.BackgroundProperty, "SurfaceBg");
+            _container.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+
+            _body = new StackPanel();
+            _container.Child = _body;
+        }
+
+        public Border View { get { return _container; } }
+
+        public void Configure(string kind, LauncherConfig cfg, Action closeLauncher)
+        {
+            _kind = kind ?? "None";
+            _body.Children.Clear();
+            _clockTime = null;
+            _clockDate = null;
+            _cpuText = null;
+            _ramText = null;
+
+            if (string.Equals(_kind, "None", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(_kind))
+            {
+                _container.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _container.Visibility = Visibility.Visible;
+            if (_kind == "Clock")
+            {
+                AddHeader("Clock", "\uE823");
+                _clockTime = new TextBlock { FontSize = 26, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 2) };
+                _clockTime.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+                _clockDate = new TextBlock { FontSize = 12 };
+                _clockDate.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+                _body.Children.Add(_clockTime);
+                _body.Children.Add(_clockDate);
+            }
+            else if (_kind == "SystemStats")
+            {
+                AddHeader("System", "\uE9D9");
+                _cpuText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 4) };
+                _cpuText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+                _ramText = new TextBlock { FontSize = 13 };
+                _ramText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+                _body.Children.Add(_cpuText);
+                _body.Children.Add(_ramText);
+            }
+            else if (_kind == "QuickActions")
+            {
+                AddHeader("Quick Actions", "\uE713");
+                AddQuickBtn("Lock PC", "\uE72E", delegate { closeLauncher(); Native.LockWorkStation(); });
+                AddQuickBtn("Turn Off Display", "\uE7F4", delegate { closeLauncher(); Native.PostMessage(Native.HWND_BROADCAST, Native.WM_SYSCOMMAND, new IntPtr(Native.SC_MONITORPOWER), new IntPtr(2)); });
+                AddQuickBtn("Task Manager", "\uE9D9", delegate { closeLauncher(); SafeStart("taskmgr.exe", ""); });
+                AddQuickBtn("Windows Settings", "\uE713", delegate { closeLauncher(); SafeStart("ms-settings:", ""); });
+            }
+            else if (_kind == "PinnedApps")
+            {
+                AddHeader("Pinned", "\uE718");
+                for (int i = 0; i < cfg.PinnedApps.Count; i++)
+                {
+                    AddPinnedQuickBtn(cfg.PinnedApps[i], closeLauncher);
+                }
+            }
+            else if (_kind == "Note")
+            {
+                AddHeader("Notes", "\uE70B");
+                TextBlock tb = new TextBlock { Text = cfg.CustomNote ?? "", FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+                tb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+                _body.Children.Add(tb);
+            }
+            UpdateTick();
+        }
+
+        public void UpdateTick()
+        {
+            if (_container.Visibility != Visibility.Visible) return;
+            if (_clockTime != null)
+            {
+                DateTime now = DateTime.Now;
+                _clockTime.Text = now.ToString("HH:mm:ss");
+                _clockDate.Text = now.ToString("ddd, MMM d");
+            }
+            if (_cpuText != null)
+            {
+                _cpuText.Text = string.Format("CPU: {0:0}%", SampleCpuPercent());
+                Native.MEMORYSTATUSEX mem = new Native.MEMORYSTATUSEX();
+                mem.dwLength = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX));
+                if (Native.GlobalMemoryStatusEx(ref mem))
+                {
+                    double usedGb = (mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
+                    double totGb = mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
+                    _ramText.Text = string.Format("RAM: {0:0.0} / {1:0.0} GB ({2}%)", usedGb, totGb, mem.dwMemoryLoad);
+                }
+            }
+        }
+
+        private double SampleCpuPercent()
+        {
+            Native.FILETIME ftIdle, ftKern, ftUser;
+            if (!Native.GetSystemTimes(out ftIdle, out ftKern, out ftUser)) return 0;
+            ulong idle = ((ulong)ftIdle.dwHighDateTime << 32) | ftIdle.dwLowDateTime;
+            ulong kern = ((ulong)ftKern.dwHighDateTime << 32) | ftKern.dwLowDateTime;
+            ulong user = ((ulong)ftUser.dwHighDateTime << 32) | ftUser.dwLowDateTime;
+
+            ulong dIdle = idle - _prevIdle;
+            ulong dSys = (kern - _prevKern) + (user - _prevUser);
+            _prevIdle = idle; _prevKern = kern; _prevUser = user;
+            if (dSys == 0) return 0;
+            double cpu = (double)(dSys - dIdle) * 100.0 / (double)dSys;
+            return Math.Max(0, Math.Min(100, cpu));
+        }
+
+        private void AddHeader(string title, string glyph)
+        {
+            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            TextBlock ic = new TextBlock { Text = glyph, FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+            ic.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            TextBlock tb = new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.SemiBold };
+            tb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            sp.Children.Add(ic);
+            sp.Children.Add(tb);
+            _body.Children.Add(sp);
+        }
+
+        private void AddPinnedQuickBtn(string appTarget, Action closeLauncher)
+        {
+            if (string.IsNullOrWhiteSpace(appTarget)) return;
+            string label = System.IO.Path.GetFileNameWithoutExtension(appTarget);
+            if (string.IsNullOrEmpty(label)) label = appTarget;
+            AddQuickBtn(label, "\uE71D", delegate { closeLauncher(); SafeStart(appTarget, ""); });
+        }
+
+        private void AddQuickBtn(string text, string glyph, Action onClick)
+        {
+            Button b = new Button { Style = WinTheme.CreateButtonStyle(false), HorizontalContentAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 5), Padding = new Thickness(10, 6, 10, 6) };
+            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal };
+            TextBlock ic = new TextBlock { Text = glyph, FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            ic.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            TextBlock tb = new TextBlock { Text = text, FontSize = 12.5 };
+            sp.Children.Add(ic);
+            sp.Children.Add(tb);
+            b.Content = sp;
+            b.Click += delegate { onClick(); };
+            _body.Children.Add(b);
+        }
+
+        private static void SafeStart(string file, string args)
+        {
+            try { Process.Start(new ProcessStartInfo { FileName = file, Arguments = args, UseShellExecute = true }); }
+            catch { }
+        }
+    }
+
+    internal sealed class LauncherSettingsWindow : Window
+    {
+        private readonly string _configPath;
+        private readonly LauncherConfig _cfg;
+        private readonly Action _onSaved;
+
+        private Grid _rootGrid;
+        private CheckBox _replaceStartChk;
+        private CheckBox _minWinChk;
+        private CheckBox _otherDeskChk;
+        private CheckBox _calcChk;
+        private CheckBox _shellChk;
+        private CheckBox _webChk;
+        private CheckBox _animChk;
+        private CheckBox _startupChk;
+        private ComboBox _posCombo;
+        private ComboBox _leftWidgetCombo;
+        private ComboBox _rightWidgetCombo;
+        private TextBox _pinnedBox;
+        private TextBox _noteBox;
+
+        public LauncherSettingsWindow(string configPath, LauncherConfig cfg, Action onSaved)
+        {
+            _configPath = configPath;
+            _cfg = cfg;
+            _onSaved = onSaved;
+
+            Title = "Windows Tweaks - Launcher Settings";
+            Width = 620;
+            Height = 640;
+            ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
+
+            BuildUi();
+            SourceInitialized += delegate
+            {
+                WinTheme.ApplyBackdrop(this, _rootGrid, false);
+                SystemEvents.UserPreferenceChanged += OnSettingsThemeChanged;
+            };
+            Closed += delegate
+            {
+                SystemEvents.UserPreferenceChanged -= OnSettingsThemeChanged;
+            };
+        }
+
+        private void OnSettingsThemeChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { WinTheme.ApplyBackdrop(this, _rootGrid, false); }));
+            }
+        }
+
+        private void BuildUi()
+        {
+            _rootGrid = new Grid { Margin = new Thickness(24, 18, 24, 18) };
+            _rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            _rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            ScrollViewer sc = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            StackPanel stack = new StackPanel();
+            sc.Content = stack;
+            Grid.SetRow(sc, 0);
+            _rootGrid.Children.Add(sc);
+
+            TextBlock title = new TextBlock { Text = "COSMIC Launcher Settings", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+            title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            TextBlock sub = new TextBlock { Text = "Customize Start Menu replacement, open-window shortcuts, and optional left/right widgets.", FontSize = 12, Margin = new Thickness(0, 0, 0, 14) };
+            sub.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            stack.Children.Add(title);
+            stack.Children.Add(sub);
+
+            _replaceStartChk = AddToggleCard(stack, "Replace Windows Start Menu (Win key tap)", "Opens COSMIC Launcher when pressing Win alone while preserving Win+E, Win+1..9, etc.", _cfg.ReplaceStartMenu);
+            _minWinChk = AddToggleCard(stack, "Include minimized windows in Ctrl+1..9 list", "Keep minimized apps numbered and switchable when launcher opens.", _cfg.IncludeMinimized);
+            _otherDeskChk = AddToggleCard(stack, "Include windows on other Virtual Desktops", "Shows windows from all virtual desktops and switches desktops when activated.", _cfg.IncludeOtherDesktops);
+            _animChk = AddToggleCard(stack, "Animate desktop switch", "Uses Windows 11 slide transition when jumping to a window on another desktop.", _cfg.AnimateDesktopSwitch);
+            _calcChk = AddToggleCard(stack, "Inline calculator (=expr or math)", "Evaluate math expressions directly in the search bar (Enter copies result).", _cfg.EnableCalculator);
+            _shellChk = AddToggleCard(stack, "Shell command prefix (> cmd)", "Run PowerShell commands directly using '>' prefix.", _cfg.EnableShellPrefix);
+            _webChk = AddToggleCard(stack, "Web search prefix (? query)", "Search the web in your default browser using '?' prefix.", _cfg.EnableWebSearchPrefix);
+            _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
+
+            AddSectionLabel(stack, "Placement");
+            _posCombo = new ComboBox { Style = WinTheme.CreateComboStyle(), Margin = new Thickness(0, 0, 0, 12) };
+            _posCombo.Items.Add("Top");
+            _posCombo.Items.Add("Center");
+            _posCombo.SelectedItem = _cfg.Position == "Center" ? "Center" : "Top";
+            stack.Children.Add(_posCombo);
+
+            AddSectionLabel(stack, "Side Widgets (Off by default)");
+            Grid wg = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            wg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            wg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            wg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            string[] widgetOpts = new string[] { "None", "Clock", "SystemStats", "QuickActions", "PinnedApps", "Note" };
+            StackPanel lp = new StackPanel();
+            AddSectionLabel(lp, "Left Widget");
+            _leftWidgetCombo = new ComboBox { Style = WinTheme.CreateComboStyle() };
+            for (int i = 0; i < widgetOpts.Length; i++) _leftWidgetCombo.Items.Add(widgetOpts[i]);
+            _leftWidgetCombo.SelectedItem = Array.IndexOf(widgetOpts, _cfg.LeftWidget) >= 0 ? _cfg.LeftWidget : "None";
+            lp.Children.Add(_leftWidgetCombo);
+            Grid.SetColumn(lp, 0);
+
+            StackPanel rp = new StackPanel();
+            AddSectionLabel(rp, "Right Widget");
+            _rightWidgetCombo = new ComboBox { Style = WinTheme.CreateComboStyle() };
+            for (int i = 0; i < widgetOpts.Length; i++) _rightWidgetCombo.Items.Add(widgetOpts[i]);
+            _rightWidgetCombo.SelectedItem = Array.IndexOf(widgetOpts, _cfg.RightWidget) >= 0 ? _cfg.RightWidget : "None";
+            rp.Children.Add(_rightWidgetCombo);
+            Grid.SetColumn(rp, 2);
+
+            wg.Children.Add(lp);
+            wg.Children.Add(rp);
+            stack.Children.Add(wg);
+
+            AddSectionLabel(stack, "Pinned Apps Widget Items (comma-separated)");
+            _pinnedBox = new TextBox { Text = string.Join(", ", _cfg.PinnedApps.ToArray()), Style = WinTheme.CreateTextBoxStyle(), Margin = new Thickness(0, 0, 0, 12) };
+            stack.Children.Add(_pinnedBox);
+
+            AddSectionLabel(stack, "Notes Widget Text");
+            _noteBox = new TextBox { Text = _cfg.CustomNote ?? "", Style = WinTheme.CreateTextBoxStyle(), AcceptsReturn = true, Height = 64, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+            stack.Children.Add(_noteBox);
+
+            StackPanel footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            Grid.SetRow(footer, 1);
+            Button cancelBtn = new Button { Content = "Cancel", Style = WinTheme.CreateButtonStyle(false), Margin = new Thickness(0, 0, 8, 0), MinWidth = 88 };
+            cancelBtn.Click += delegate { Close(); };
+            Button saveBtn = new Button { Content = "Save & Apply", Style = WinTheme.CreateButtonStyle(true), MinWidth = 104 };
+            saveBtn.Click += OnSave;
+            footer.Children.Add(cancelBtn);
+            footer.Children.Add(saveBtn);
+            _rootGrid.Children.Add(footer);
+
+            Content = _rootGrid;
+        }
+
+        private void AddSectionLabel(Panel p, string text)
+        {
+            TextBlock tb = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 5) };
+            tb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            p.Children.Add(tb);
+        }
+
+        private CheckBox AddToggleCard(Panel parent, string title, string desc, bool checkedVal)
+        {
+            Border b = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 6) };
+            b.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            b.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel sp = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+            TextBlock t1 = new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold };
+            t1.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            TextBlock t2 = new TextBlock { Text = desc, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+            t2.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            sp.Children.Add(t1);
+            sp.Children.Add(t2);
+            Grid.SetColumn(sp, 0);
+
+            CheckBox cb = new CheckBox { IsChecked = checkedVal, Style = WinTheme.CreateToggleStyle(), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(cb, 1);
+
+            g.Children.Add(sp);
+            g.Children.Add(cb);
+            b.Child = g;
+            parent.Children.Add(b);
+            return cb;
+        }
+
+        private static bool IsStartupInstalled()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    return k != null && k.GetValue("WindowsTweaksLauncher") != null;
+                }
+            }
+            catch { return false; }
+        }
+
+        private void OnSave(object sender, RoutedEventArgs e)
+        {
+            _cfg.ReplaceStartMenu = _replaceStartChk.IsChecked == true;
+            _cfg.IncludeMinimized = _minWinChk.IsChecked == true;
+            _cfg.IncludeOtherDesktops = _otherDeskChk.IsChecked == true;
+            _cfg.AnimateDesktopSwitch = _animChk.IsChecked == true;
+            _cfg.EnableCalculator = _calcChk.IsChecked == true;
+            _cfg.EnableShellPrefix = _shellChk.IsChecked == true;
+            _cfg.EnableWebSearchPrefix = _webChk.IsChecked == true;
+            _cfg.Position = _posCombo.SelectedItem != null ? _posCombo.SelectedItem.ToString() : "Top";
+            _cfg.LeftWidget = _leftWidgetCombo.SelectedItem != null ? _leftWidgetCombo.SelectedItem.ToString() : "None";
+            _cfg.RightWidget = _rightWidgetCombo.SelectedItem != null ? _rightWidgetCombo.SelectedItem.ToString() : "None";
+            _cfg.CustomNote = _noteBox.Text ?? "";
+
+            _cfg.PinnedApps.Clear();
+            string[] parts = (_pinnedBox.Text ?? "").Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string t = parts[i].Trim();
+                if (t.Length > 0) _cfg.PinnedApps.Add(t);
+            }
+
+            LauncherStoreSave(_configPath, _cfg);
+
+            try
+            {
+                string exe = Assembly.GetExecutingAssembly().Location;
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    if (k != null)
+                    {
+                        if (_startupChk.IsChecked == true)
+                            k.SetValue("WindowsTweaksLauncher", "\"" + exe + "\" --daemon \"" + _configPath + "\"");
+                        else
+                            k.DeleteValue("WindowsTweaksLauncher", false);
+                    }
+                }
+            }
+            catch { }
+
+            if (_onSaved != null) _onSaved();
+            Close();
+        }
+
+        private static void LauncherStoreSave(string path, LauncherConfig cfg)
+        {
+            LauncherConfig.Save(path, cfg);
+        }
+    }
+
+    internal sealed class CosmicLauncherWindow : Window
+    {
+        private readonly string _configPath;
+        private volatile LauncherConfig _cfg;
+        private readonly List<LauncherItem> _displayed = new List<LauncherItem>();
+        private int _selectedIndex;
+        private DateTime _lastShownUtc = DateTime.MinValue;
+        private bool _closingForExit;
+
+        private Grid _outerGrid;
+        private TextBox _searchBox;
+        private TextBlock _placeholder;
+        private StackPanel _resultsPanel;
+        private ScrollViewer _resultsScroll;
+        private Border _resultsDivider;
+        private TextBlock _footerHint;
+        private WidgetPanelHost _leftWidget;
+        private WidgetPanelHost _rightWidget;
+        private DispatcherTimer _widgetTimer;
+        private LauncherSettingsWindow _settingsWin;
+
+        public CosmicLauncherWindow(string configPath)
+        {
+            _configPath = configPath;
+            _cfg = LauncherConfig.LoadOrSeed(_configPath);
+
+            Title = "Windows Tweaks - COSMIC Launcher";
+            ShowInTaskbar = false;
+            Topmost = true;
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            ResizeMode = ResizeMode.NoResize;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            ShowActivated = true;
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
+
+            WindowChrome wc = new WindowChrome();
+            wc.CaptionHeight = 0;
+            wc.GlassFrameThickness = new Thickness(-1);
+            wc.CornerRadius = new CornerRadius(12);
+            wc.ResizeBorderThickness = new Thickness(0);
+            WindowChrome.SetWindowChrome(this, wc);
+
+            WinTheme.Refresh(Application.Current.Resources);
+            BuildUi();
+
+            _widgetTimer = new DispatcherTimer();
+            _widgetTimer.Interval = TimeSpan.FromSeconds(1);
+            _widgetTimer.Tick += delegate
+            {
+                if (IsVisible)
+                {
+                    _leftWidget.UpdateTick();
+                    _rightWidget.UpdateTick();
+                }
+            };
+
+            SourceInitialized += delegate
+            {
+                WinTheme.ApplyBackdrop(this, _outerGrid, true);
+                SystemEvents.UserPreferenceChanged += OnThemeChanged;
+            };
+            Deactivated += delegate
+            {
+                if (_closingForExit) return;
+                if ((DateTime.UtcNow - _lastShownUtc).TotalMilliseconds < 180) return;
+                if (_settingsWin != null && _settingsWin.IsVisible) return;
+                HideLauncher();
+            };
+            Closing += delegate(object s, System.ComponentModel.CancelEventArgs e)
+            {
+                if (!_closingForExit)
+                {
+                    e.Cancel = true;
+                    HideLauncher();
+                }
+            };
+            PreviewKeyDown += OnLauncherKeyDown;
+        }
+
+        private void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    WinTheme.Refresh(Application.Current.Resources);
+                    WinTheme.ApplyBackdrop(this, _outerGrid, true);
+                }));
+            }
+        }
+
+        private void BuildUi()
+        {
+            _outerGrid = new Grid { Margin = new Thickness(10) };
+            _outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _leftWidget = new WidgetPanelHost(true);
+            Grid.SetColumn(_leftWidget.View, 0);
+            _outerGrid.Children.Add(_leftWidget.View);
+
+            Border mainCard = new Border
+            {
+                Width = 660,
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1)
+            };
+            mainCard.SetResourceReference(Border.BackgroundProperty, "SurfaceBg");
+            mainCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+            Grid.SetColumn(mainCard, 1);
+            _outerGrid.Children.Add(mainCard);
+
+            _rightWidget = new WidgetPanelHost(false);
+            Grid.SetColumn(_rightWidget.View, 2);
+            _outerGrid.Children.Add(_rightWidget.View);
+
+            StackPanel mainStack = new StackPanel();
+            mainCard.Child = mainStack;
+
+            // COSMIC-style Top Search Bar
+            Grid searchRow = new Grid { Margin = new Thickness(14, 10, 10, 10) };
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            TextBlock searchIcon = new TextBlock
+            {
+                Text = "\uE721",
+                FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontSize = 18,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 0, 12, 0)
+            };
+            searchIcon.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            Grid.SetColumn(searchIcon, 0);
+            searchRow.Children.Add(searchIcon);
+
+            Grid inputGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            _searchBox = new TextBox
+            {
+                Background = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                FontSize = 16,
+                Padding = new Thickness(0, 4, 0, 4),
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            _searchBox.SetResourceReference(TextBox.ForegroundProperty, "TextPrimary");
+            _searchBox.SetResourceReference(TextBox.CaretBrushProperty, "TextPrimary");
+
+            _placeholder = new TextBlock
+            {
+                Text = "Search open windows, apps, =math, >cmd, ?web...",
+                FontSize = 15,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            _placeholder.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+
+            _searchBox.TextChanged += delegate
+            {
+                _placeholder.Visibility = string.IsNullOrEmpty(_searchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                RefreshResults();
+            };
+
+            inputGrid.Children.Add(_searchBox);
+            inputGrid.Children.Add(_placeholder);
+            Grid.SetColumn(inputGrid, 1);
+            searchRow.Children.Add(inputGrid);
+
+            Button gearBtn = new Button
+            {
+                Content = "\uE713",
+                FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                Style = WinTheme.CreateButtonStyle(false),
+                Padding = new Thickness(9, 7, 9, 7),
+                ToolTip = "Launcher Settings",
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            gearBtn.Click += delegate { OpenSettings(); };
+            Grid.SetColumn(gearBtn, 2);
+            searchRow.Children.Add(gearBtn);
+
+            mainStack.Children.Add(searchRow);
+
+            _resultsDivider = new Border { Height = 1 };
+            _resultsDivider.SetResourceReference(Border.BackgroundProperty, "DividerBrush");
+            mainStack.Children.Add(_resultsDivider);
+
+            _resultsScroll = new ScrollViewer
+            {
+                MaxHeight = 420,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Padding = new Thickness(8, 6, 8, 6)
+            };
+            _resultsPanel = new StackPanel();
+            _resultsScroll.Content = _resultsPanel;
+            mainStack.Children.Add(_resultsScroll);
+
+            // Subtle COSMIC footer hint bar
+            Border footer = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(14, 6, 14, 7) };
+            footer.SetResourceReference(Border.BorderBrushProperty, "DividerBrush");
+            _footerHint = new TextBlock { FontSize = 11.5 };
+            _footerHint.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            footer.Child = _footerHint;
+            mainStack.Children.Add(footer);
+
+            Content = _outerGrid;
+            ApplyWidgetConfig();
+        }
+
+        public void ReloadConfig()
+        {
+            _cfg = LauncherConfig.LoadOrSeed(_configPath);
+            ApplyWidgetConfig();
+            if (IsVisible) RefreshResults();
+        }
+
+        private void ApplyWidgetConfig()
+        {
+            _leftWidget.Configure(_cfg.LeftWidget, _cfg, HideLauncher);
+            _rightWidget.Configure(_cfg.RightWidget, _cfg, HideLauncher);
+        }
+
+        public void ToggleLauncher()
+        {
+            if (IsVisible) HideLauncher();
+            else ShowLauncher();
+        }
+
+        public void ShowLauncher()
+        {
+            _lastShownUtc = DateTime.UtcNow;
+            ApplyWidgetConfig();
+            _searchBox.Text = "";
+            _selectedIndex = 0;
+            RefreshResults();
+
+            PositionOnActiveMonitor();
+            Show();
+            Activate();
+            Native.SetForegroundWindow(new WindowInteropHelper(this).Handle);
+            _searchBox.Focus();
+            Keyboard.Focus(_searchBox);
+
+            if (_leftWidget.View.Visibility == Visibility.Visible || _rightWidget.View.Visibility == Visibility.Visible)
+            {
+                _widgetTimer.Start();
+            }
+        }
+
+        public void HideLauncher()
+        {
+            _widgetTimer.Stop();
+            Hide();
+            Native.TrimWorkingSet();
+        }
+
+        public void OpenSettings()
+        {
+            HideLauncher();
+            if (_settingsWin != null && _settingsWin.IsVisible)
+            {
+                _settingsWin.Activate();
+                return;
+            }
+            _settingsWin = new LauncherSettingsWindow(_configPath, _cfg, delegate
+            {
+                ReloadConfig();
+            });
+            _settingsWin.Show();
+            _settingsWin.Activate();
+        }
+
+        public void ShutdownCleanly()
+        {
+            _closingForExit = true;
+            _widgetTimer.Stop();
+            if (_settingsWin != null && _settingsWin.IsVisible) _settingsWin.Close();
+            Close();
+        }
+
+        private void PositionOnActiveMonitor()
+        {
+            Native.POINT pt;
+            Native.GetCursorPos(out pt);
+            IntPtr mon = Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST);
+            Native.MONITORINFO mi = new Native.MONITORINFO();
+            mi.cbSize = (uint)Marshal.SizeOf(typeof(Native.MONITORINFO));
+            if (!Native.GetMonitorInfo(mon, ref mi)) return;
+
+            UpdateLayout();
+            PresentationSource src = PresentationSource.FromVisual(this);
+            double dpiX = 1.0, dpiY = 1.0;
+            if (src != null && src.CompositionTarget != null)
+            {
+                dpiX = src.CompositionTarget.TransformToDevice.M11;
+                dpiY = src.CompositionTarget.TransformToDevice.M22;
+            }
+
+            double workLeft = mi.rcWork.Left / dpiX;
+            double workTop = mi.rcWork.Top / dpiY;
+            double workW = (mi.rcWork.Right - mi.rcWork.Left) / dpiX;
+            double workH = (mi.rcWork.Bottom - mi.rcWork.Top) / dpiY;
+
+            double w = ActualWidth > 0 ? ActualWidth : 680;
+            double h = ActualHeight > 0 ? ActualHeight : 320;
+
+            Left = workLeft + Math.Max(0, (workW - w) / 2.0);
+            if (_cfg.Position == "Center")
+            {
+                Top = workTop + Math.Max(20, (workH - h) / 2.0);
+            }
+            else
+            {
+                Top = workTop + Math.Max(24, workH * 0.14);
+            }
+        }
+
+        private void RefreshResults()
+        {
+            _displayed.Clear();
+            _resultsPanel.Children.Clear();
+
+            IntPtr selfHwnd = new WindowInteropHelper(this).Handle;
+            string query = (_searchBox.Text ?? "").Trim();
+            List<LauncherItem> windows = SystemProviders.GetOpenWindows(_cfg, selfHwnd);
+
+            if (query.Length == 0)
+            {
+                // Empty search: show open/minimized windows for instant Ctrl+1..9 switching
+                for (int i = 0; i < windows.Count && _displayed.Count < _cfg.MaxResults; i++)
+                {
+                    _displayed.Add(windows[i]);
+                }
+                _footerHint.Text = windows.Count > 0
+                    ? "Open Windows (includes minimized) · Ctrl+1..9 to switch · Enter to activate · Esc to close"
+                    : "No open windows · Type to search installed apps, =math, >cmd, or ?web";
+            }
+            else
+            {
+                // Calculator (=expr or pure math)
+                if (_cfg.EnableCalculator)
+                {
+                    string mathExpr = query.StartsWith("=") ? query.Substring(1).Trim() : query;
+                    double mathVal;
+                    if ((query.StartsWith("=") || LooksLikeMath(query)) && MathEvaluator.TryEvaluate(mathExpr, out mathVal))
+                    {
+                        LauncherItem calc = new LauncherItem();
+                        calc.Kind = LauncherItemKind.Calculator;
+                        calc.Title = "= " + mathVal.ToString("G15", System.Globalization.CultureInfo.InvariantCulture);
+                        calc.Subtitle = "Calculator · Press Enter or Ctrl+1 to copy";
+                        calc.Target = mathVal.ToString("G15", System.Globalization.CultureInfo.InvariantCulture);
+                        calc.FallbackGlyph = "\uE8EF";
+                        calc.Score = 10000;
+                        _displayed.Add(calc);
+                    }
+                }
+
+                // Shell command (> cmd)
+                if (_cfg.EnableShellPrefix && query.StartsWith(">") && query.Length > 1)
+                {
+                    string cmd = query.Substring(1).Trim();
+                    LauncherItem sh = new LauncherItem();
+                    sh.Kind = LauncherItemKind.ShellCommand;
+                    sh.Title = "Run PowerShell: " + cmd;
+                    sh.Subtitle = "Execute command in PowerShell";
+                    sh.Target = cmd;
+                    sh.FallbackGlyph = "\uE756";
+                    sh.Score = 9500;
+                    _displayed.Add(sh);
+                }
+
+                // Web search (? query)
+                if (_cfg.EnableWebSearchPrefix && query.StartsWith("?") && query.Length > 1)
+                {
+                    string q = query.Substring(1).Trim();
+                    LauncherItem web = new LauncherItem();
+                    web.Kind = LauncherItemKind.WebSearch;
+                    web.Title = "Search Web: " + q;
+                    web.Subtitle = "Open default browser search";
+                    web.Target = "https://www.google.com/search?q=" + Uri.EscapeDataString(q);
+                    web.FallbackGlyph = "\uE774";
+                    web.Score = 9500;
+                    _displayed.Add(web);
+                }
+
+                List<LauncherItem> candidates = new List<LauncherItem>();
+                for (int i = 0; i < windows.Count; i++)
+                {
+                    int s = ScoreMatch(windows[i].Title, windows[i].Subtitle, query, 500);
+                    if (s > 0)
+                    {
+                        windows[i].Score = s;
+                        candidates.Add(windows[i]);
+                    }
+                }
+
+                List<LauncherItem> apps = SystemProviders.GetInstalledApps(false);
+                for (int i = 0; i < apps.Count; i++)
+                {
+                    int penalty = apps[i].Title.StartsWith("Uninstall", StringComparison.OrdinalIgnoreCase) ? -120 : 0;
+                    int s = ScoreMatch(apps[i].Title, apps[i].Target, query, 200 + penalty);
+                    if (s > 0)
+                    {
+                        apps[i].Score = s;
+                        candidates.Add(apps[i]);
+                    }
+                }
+
+                candidates.Sort(delegate(LauncherItem a, LauncherItem b) { return b.Score.CompareTo(a.Score); });
+                for (int i = 0; i < candidates.Count && _displayed.Count < _cfg.MaxResults; i++)
+                {
+                    _displayed.Add(candidates[i]);
+                }
+
+                _footerHint.Text = "Ctrl+1..9 quick launch · Up/Down navigate · Enter run · Esc close";
+            }
+
+            if (_selectedIndex >= _displayed.Count) _selectedIndex = Math.Max(0, _displayed.Count - 1);
+
+            if (_displayed.Count == 0)
+            {
+                TextBlock empty = new TextBlock
+                {
+                    Text = query.Length == 0 ? "Start typing to search apps, run =math, or >command" : "No matching windows or applications",
+                    FontSize = 13,
+                    Margin = new Thickness(12, 16, 12, 16),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                empty.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+                _resultsPanel.Children.Add(empty);
+                return;
+            }
+
+            for (int i = 0; i < _displayed.Count; i++)
+            {
+                _resultsPanel.Children.Add(BuildResultRow(_displayed[i], i));
+            }
+        }
+
+        private static bool LooksLikeMath(string s)
+        {
+            bool hasDigit = false;
+            bool hasOp = false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (char.IsDigit(c)) hasDigit = true;
+                else if (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '^') hasOp = true;
+                else if (!char.IsWhiteSpace(c) && c != '.' && c != '(' && c != ')') return false;
+            }
+            return hasDigit && hasOp;
+        }
+
+        private static int ScoreMatch(string title, string sub, string query, int baseBias)
+        {
+            int idxT = title.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+            if (idxT == 0) return baseBias + 400 - title.Length;
+            if (idxT > 0) return baseBias + 220 - idxT;
+
+            int idxS = (sub ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase);
+            if (idxS >= 0) return baseBias + 80;
+            return 0;
+        }
+
+        private Border BuildResultRow(LauncherItem item, int index)
+        {
+            bool selected = index == _selectedIndex;
+            Border row = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 8, 12, 8),
+                Margin = new Thickness(0, 1, 0, 1),
+                Cursor = Cursors.Hand
+            };
+            if (selected) row.SetResourceReference(Border.BackgroundProperty, "SelectedBg");
+            else row.Background = System.Windows.Media.Brushes.Transparent;
+
+            row.MouseEnter += delegate
+            {
+                _selectedIndex = index;
+                UpdateSelectionVisuals();
+            };
+            row.MouseLeftButtonUp += delegate { ActivateIndex(index); };
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Border accentBar = new Border
+            {
+                Width = 3,
+                Height = 20,
+                CornerRadius = new CornerRadius(1.5),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Visibility = selected ? Visibility.Visible : Visibility.Collapsed
+            };
+            accentBar.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            Grid.SetColumn(accentBar, 0);
+            g.Children.Add(accentBar);
+
+            if (item.IconImage != null)
+            {
+                System.Windows.Controls.Image img = new System.Windows.Controls.Image
+                {
+                    Source = item.IconImage,
+                    Width = 24,
+                    Height = 24,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                Grid.SetColumn(img, 1);
+                g.Children.Add(img);
+            }
+            else
+            {
+                TextBlock glyph = new TextBlock
+                {
+                    Text = item.FallbackGlyph,
+                    FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                    FontSize = 18,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                glyph.SetResourceReference(TextBlock.ForegroundProperty, item.Kind == LauncherItemKind.Calculator ? "AccentBrush" : "TextSecondary");
+                Grid.SetColumn(glyph, 1);
+                g.Children.Add(glyph);
+            }
+
+            StackPanel textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) };
+            TextBlock t1 = new TextBlock { Text = item.Title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+            t1.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            TextBlock t2 = new TextBlock { Text = item.Subtitle, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
+            t2.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            textCol.Children.Add(t1);
+            textCol.Children.Add(t2);
+            Grid.SetColumn(textCol, 2);
+            g.Children.Add(textCol);
+
+            // Ctrl + 1..9 COSMIC shortcut badge!
+            if (index < 9)
+            {
+                StackPanel caps = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                caps.Children.Add(MakeKeycap("Ctrl"));
+                TextBlock plus = new TextBlock { Text = "+", FontSize = 10, Margin = new Thickness(3, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center };
+                plus.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+                caps.Children.Add(plus);
+                caps.Children.Add(MakeKeycap((index + 1).ToString()));
+                Grid.SetColumn(caps, 3);
+                g.Children.Add(caps);
+            }
+
+            row.Child = g;
+            return row;
+        }
+
+        private static Border MakeKeycap(string text)
+        {
+            Border cap = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 2, 6, 2),
+                BorderThickness = new Thickness(1, 1, 1, 2)
+            };
+            cap.SetResourceReference(Border.BackgroundProperty, "KeycapBg");
+            cap.SetResourceReference(Border.BorderBrushProperty, "KeycapBorder");
+            TextBlock tb = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold };
+            tb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
+            cap.Child = tb;
+            return cap;
+        }
+
+        private void UpdateSelectionVisuals()
+        {
+            for (int i = 0; i < _resultsPanel.Children.Count; i++)
+            {
+                Border row = _resultsPanel.Children[i] as Border;
+                if (row == null) continue;
+                bool sel = i == _selectedIndex;
+                if (sel) row.SetResourceReference(Border.BackgroundProperty, "SelectedBg");
+                else row.Background = System.Windows.Media.Brushes.Transparent;
+
+                Grid g = row.Child as Grid;
+                if (g != null && g.Children.Count > 0)
+                {
+                    g.Children[0].Visibility = sel ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+        }
+
+        private void OnLauncherKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                HideLauncher();
+                return;
+            }
+            if (e.Key == Key.Down)
+            {
+                e.Handled = true;
+                if (_displayed.Count > 0)
+                {
+                    _selectedIndex = (_selectedIndex + 1) % _displayed.Count;
+                    UpdateSelectionVisuals();
+                }
+                return;
+            }
+            if (e.Key == Key.Up)
+            {
+                e.Handled = true;
+                if (_displayed.Count > 0)
+                {
+                    _selectedIndex = (_selectedIndex - 1 + _displayed.Count) % _displayed.Count;
+                    UpdateSelectionVisuals();
+                }
+                return;
+            }
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                ActivateIndex(_selectedIndex);
+                return;
+            }
+
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            {
+                int num = -1;
+                if (e.Key >= Key.D1 && e.Key <= Key.D9) num = (int)(e.Key - Key.D1);
+                else if (e.Key >= Key.NumPad1 && e.Key <= Key.NumPad9) num = (int)(e.Key - Key.NumPad1);
+                if (num >= 0 && num < _displayed.Count)
+                {
+                    e.Handled = true;
+                    ActivateIndex(num);
+                }
+            }
+        }
+
+        private void ActivateIndex(int index)
+        {
+            if (index < 0 || index >= _displayed.Count) return;
+            LauncherItem item = _displayed[index];
+            bool anim = _cfg.AnimateDesktopSwitch;
+            HideLauncher();
+
+            try
+            {
+                if (item.Kind == LauncherItemKind.OpenWindow)
+                {
+                    DesktopBridge.ActivateWindow(item.WindowHandle, anim);
+                }
+                else if (item.Kind == LauncherItemKind.InstalledApp)
+                {
+                    if (File.Exists(item.Target) || item.Target.Contains("://"))
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = item.Target, UseShellExecute = true });
+                    }
+                    else
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = "shell:AppsFolder\\" + item.Target, UseShellExecute = true });
+                    }
+                }
+                else if (item.Kind == LauncherItemKind.Calculator)
+                {
+                    Clipboard.SetText(item.Target);
+                }
+                else if (item.Kind == LauncherItemKind.ShellCommand)
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = "-NoExit -NoProfile -ExecutionPolicy Bypass -Command \"" + item.Target.Replace("\"", "\\\"") + "\"",
+                        UseShellExecute = true
+                    });
+                }
+                else if (item.Kind == LauncherItemKind.WebSearch)
+                {
+                    Process.Start(new ProcessStartInfo { FileName = item.Target, UseShellExecute = true });
+                }
+            }
+            catch { }
+        }
+
+        public LauncherConfig CurrentConfig { get { return _cfg; } }
+    }
+
+    internal static class LauncherApp
+    {
+        public const string MutexName = "Local\\WindowsTweaksLauncherDaemon";
+        public const string StopEventName = "Local\\WindowsTweaksLauncherStop";
+        public const string ReloadEventName = "Local\\WindowsTweaksLauncherReload";
+        public const string ToggleEventName = "Local\\WindowsTweaksLauncherToggle";
+        public const string SettingsEventName = "Local\\WindowsTweaksLauncherSettings";
+
+        private static CosmicLauncherWindow _launcher;
+        private static Dispatcher _uiDispatcher;
+        private static uint _hookThreadId;
+        private static IntPtr _kbdHook = IntPtr.Zero;
+        private static Native.HookProc _kbdProcDelegate;
+
+        // Hook thread state
+        private static bool _lWinDown, _rWinDown;
+        private static bool _winShortcutUsed;
+        private static int _winDownTick;
+
+        private static EventWaitHandle CreateUserEvent(string name)
+        {
+            try
+            {
+                SecurityIdentifier userSid = WindowsIdentity.GetCurrent().User;
+                EventWaitHandleSecurity sec = new EventWaitHandleSecurity();
+                sec.AddAccessRule(new EventWaitHandleAccessRule(userSid, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+                bool dummy;
+                return new EventWaitHandle(false, EventResetMode.AutoReset, name, out dummy, sec);
+            }
+            catch { return new EventWaitHandle(false, EventResetMode.AutoReset, name); }
+        }
+
+        public static int RunDaemon(string configPath, bool openSettingsFirst)
+        {
+            bool createdNew;
+            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            {
+                if (!createdNew)
+                {
+                    if (openSettingsFirst) SignalEvent(SettingsEventName);
+                    return 0;
+                }
+
+                string cfgPath = string.IsNullOrEmpty(configPath) ? LauncherConfig.DefaultConfigPath() : configPath;
+                Application app = new Application();
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+                _launcher = new CosmicLauncherWindow(cfgPath);
+                // Force HWND creation while keeping window hidden so first Show() is instant
+                WindowInteropHelper helper = new WindowInteropHelper(_launcher);
+                helper.EnsureHandle();
+                _uiDispatcher = _launcher.Dispatcher;
+
+                // Pre-index installed apps asynchronously at startup, then trim RAM
+                Thread idxThread = new Thread(delegate()
+                {
+                    SystemProviders.GetInstalledApps(true);
+                    Native.TrimWorkingSet();
+                });
+                idxThread.IsBackground = true;
+                idxThread.SetApartmentState(ApartmentState.STA);
+                idxThread.Start();
+
+                ManualResetEvent hookReady = new ManualResetEvent(false);
+                Thread hookThread = new Thread(delegate()
+                {
+                    _hookThreadId = Native.GetCurrentThreadId();
+                    Native.MSG qInit;
+                    Native.PeekMessage(out qInit, IntPtr.Zero, 0, 0, 0);
+
+                    _kbdProcDelegate = KeyboardHookCallback;
+                    _kbdHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _kbdProcDelegate, Native.GetModuleHandle(null), 0);
+                    hookReady.Set();
+
+                    Native.MSG msg;
+                    while (Native.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+                    {
+                        Native.TranslateMessage(ref msg);
+                        Native.DispatchMessage(ref msg);
+                    }
+                    if (_kbdHook != IntPtr.Zero)
+                    {
+                        Native.UnhookWindowsHookEx(_kbdHook);
+                        _kbdHook = IntPtr.Zero;
+                    }
+                });
+                hookThread.IsBackground = true;
+                hookThread.Start();
+                hookReady.WaitOne();
+
+                EventWaitHandle stopEvent = CreateUserEvent(StopEventName);
+                EventWaitHandle reloadEvent = CreateUserEvent(ReloadEventName);
+                EventWaitHandle toggleEvent = CreateUserEvent(ToggleEventName);
+                EventWaitHandle settingsEvent = CreateUserEvent(SettingsEventName);
+
+                // Dedicated IPC waiter thread sleeping in WaitHandle.WaitAny (0% CPU)
+                Thread ipcThread = new Thread(delegate()
+                {
+                    WaitHandle[] handles = new WaitHandle[] { stopEvent, reloadEvent, toggleEvent, settingsEvent };
+                    while (true)
+                    {
+                        int hit = WaitHandle.WaitAny(handles);
+                        if (hit == 0)
+                        {
+                            _uiDispatcher.BeginInvoke(new Action(delegate
+                            {
+                                _launcher.ShutdownCleanly();
+                                app.Shutdown();
+                            }));
+                            break;
+                        }
+                        if (hit == 1)
+                        {
+                            _uiDispatcher.BeginInvoke(new Action(delegate { _launcher.ReloadConfig(); }));
+                        }
+                        else if (hit == 2)
+                        {
+                            _uiDispatcher.BeginInvoke(new Action(delegate { _launcher.ToggleLauncher(); }));
+                        }
+                        else if (hit == 3)
+                        {
+                            _uiDispatcher.BeginInvoke(new Action(delegate { _launcher.OpenSettings(); }));
+                        }
+                    }
+                });
+                ipcThread.IsBackground = true;
+                ipcThread.Start();
+
+                if (openSettingsFirst)
+                {
+                    _uiDispatcher.BeginInvoke(new Action(delegate { _launcher.OpenSettings(); }));
+                }
+
+                Native.TrimWorkingSet();
+                app.Run();
+
+                if (_hookThreadId != 0)
+                {
+                    Native.PostThreadMessage(_hookThreadId, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                    hookThread.Join(800);
+                }
+                return 0;
+            }
+        }
+
+        private static void SendMaskAndWinUp(ushort winVk)
+        {
+            Native.INPUT[] arr = new Native.INPUT[3];
+            arr[0].type = Native.INPUT_KEYBOARD;
+            arr[0].u.ki.wVk = Native.VK_MASK;
+            arr[0].u.ki.dwFlags = 0;
+            arr[0].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            arr[1].type = Native.INPUT_KEYBOARD;
+            arr[1].u.ki.wVk = Native.VK_MASK;
+            arr[1].u.ki.dwFlags = Native.KEYEVENTF_KEYUP;
+            arr[1].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            arr[2].type = Native.INPUT_KEYBOARD;
+            arr[2].u.ki.wVk = winVk;
+            arr[2].u.ki.dwFlags = Native.KEYEVENTF_KEYUP;
+            arr[2].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            Native.SendInput(3, arr, Marshal.SizeOf(typeof(Native.INPUT)));
+        }
+
+        private static IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0)
+            {
+                Native.KBDLLHOOKSTRUCT kb = (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.KBDLLHOOKSTRUCT));
+                if (kb.dwExtraInfo == Native.MY_EXTRA_INFO)
+                {
+                    return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                }
+
+                int msg = wParam.ToInt32();
+                bool isDown = (msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN);
+                bool isUp = (msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP);
+                uint vk = kb.vkCode;
+
+                bool replaceStart = _launcher != null && _launcher.CurrentConfig.ReplaceStartMenu;
+
+                if (vk == Native.VK_LWIN || vk == Native.VK_RWIN)
+                {
+                    if (isDown)
+                    {
+                        if (_lWinDown && (Native.GetAsyncKeyState(Native.VK_LWIN) & 0x8000) == 0) _lWinDown = false;
+                        if (_rWinDown && (Native.GetAsyncKeyState(Native.VK_RWIN) & 0x8000) == 0) _rWinDown = false;
+                        bool anyDown = _lWinDown || _rWinDown;
+                        if (vk == Native.VK_LWIN) _lWinDown = true;
+                        else _rWinDown = true;
+                        if (!anyDown)
+                        {
+                            _winShortcutUsed = false;
+                            _winDownTick = Environment.TickCount;
+                        }
+                    }
+                    else if (isUp)
+                    {
+                        bool wasAlone = !_winShortcutUsed;
+                        if (vk == Native.VK_LWIN) _lWinDown = false;
+                        else _rWinDown = false;
+
+                        if (replaceStart && wasAlone && !_lWinDown && !_rWinDown)
+                        {
+                            bool heldTooLong = unchecked(Environment.TickCount - _winDownTick) > 650;
+                            if (!heldTooLong)
+                            {
+                                SendMaskAndWinUp((ushort)vk);
+                                if (_uiDispatcher != null)
+                                {
+                                    _uiDispatcher.BeginInvoke(new Action(delegate { _launcher.ToggleLauncher(); }));
+                                }
+                                return new IntPtr(1);
+                            }
+                        }
+                    }
+                    return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                }
+
+                // Any other key (including 0xFF mask injected by workspace/shortcuts tweaks!) invalidates solo-Win tap
+                if (isDown && (_lWinDown || _rWinDown))
+                {
+                    _winShortcutUsed = true;
+                }
+            }
+            return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+        }
+
+        public static bool IsDaemonRunning()
+        {
+            try { using (Mutex m = Mutex.OpenExisting(MutexName)) { return m != null; } }
+            catch (WaitHandleCannotBeOpenedException) { return false; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
+        public static bool SignalEvent(string name)
+        {
+            try { using (EventWaitHandle ev = EventWaitHandle.OpenExisting(name)) { ev.Set(); return true; } }
+            catch { return false; }
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+
+            if (args.Length == 0) return LauncherApp.RunDaemon(null, false);
+
+            string cmd = args[0].ToLowerInvariant();
+            if (cmd == "--daemon")
+            {
+                return LauncherApp.RunDaemon(args.Length > 1 ? args[1] : null, false);
+            }
+            if (cmd == "--settings")
+            {
+                if (LauncherApp.IsDaemonRunning())
+                {
+                    LauncherApp.SignalEvent(LauncherApp.SettingsEventName);
+                    return 0;
+                }
+                return LauncherApp.RunDaemon(args.Length > 1 ? args[1] : null, true);
+            }
+            if (cmd == "--toggle")
+            {
+                return LauncherApp.SignalEvent(LauncherApp.ToggleEventName) ? 0 : 1;
+            }
+            if (cmd == "--reload")
+            {
+                return LauncherApp.SignalEvent(LauncherApp.ReloadEventName) ? 0 : 1;
+            }
+            if (cmd == "--stop")
+            {
+                if (!LauncherApp.SignalEvent(LauncherApp.StopEventName)) return 1;
+                for (int i = 0; i < 30; i++)
+                {
+                    if (!LauncherApp.IsDaemonRunning()) return 0;
+                    Thread.Sleep(50);
+                }
+                return 0;
+            }
+            if (cmd == "--status")
+            {
+                if (!Console.IsOutputRedirected) Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
+                bool running = LauncherApp.IsDaemonRunning();
+                string cfgPath = args.Length > 1 ? args[1] : LauncherConfig.DefaultConfigPath();
+                LauncherConfig cfg = LauncherConfig.LoadOrSeed(cfgPath);
+                Console.WriteLine(string.Format("running={0};replaceStart={1};leftWidget={2};rightWidget={3};config={4}",
+                    running, cfg.ReplaceStartMenu, cfg.LeftWidget, cfg.RightWidget, cfgPath));
+                return running ? 0 : 1;
+            }
+            return 2;
+        }
+    }
+}

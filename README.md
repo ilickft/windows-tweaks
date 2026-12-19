@@ -8,6 +8,7 @@ A collection of lightweight, zero-bloat Windows 11 tweaks compiled natively from
 | :--- | :--- | :--- |
 | **`workspace`** | Linux-style (`i3` / `Hyprland` / `GNOME`) virtual workspaces: `Win + 1..9` switching, auto-creation, gallery slide animations, `Win + Shift + 1..9` window move, `Win + MouseWheel` scroll. | [tweaks/workspace/README.md](tweaks/workspace/README.md) |
 | **`shortcuts`** | Windows 11 Settings-themed GUI (Mica, Dark/Light theme, Accent color) + background daemon to inspect, disable, remap **55 built-in Windows shortcuts** and add new custom shortcuts without touching unmodified defaults. | [tweaks/shortcuts/README.md](tweaks/shortcuts/README.md) |
+| **`launcher`** | Pop!_OS COSMIC-style floating launcher replacing the `Win`-tap Start Menu at **0% idle CPU**: `Ctrl + 1..9` open & minimized window switching, app/math/command search, optional Left/Right widget panels (off by default), and Windows 11 Settings GUI. | [tweaks/launcher/README.md](tweaks/launcher/README.md) |
 
 ---
 
@@ -18,15 +19,16 @@ A collection of lightweight, zero-bloat Windows 11 tweaks compiled natively from
 Download ready-to-run binaries directly from the **[Releases page](https://github.com/ilickft/windows-tweaks/releases/latest)**:
 - **`windows-tweaks-portable.zip`** — Complete portable bundle (`apps/`, `config/`, `scripts/`).
 - **`shortcuts-ui.exe`** + **`shortcuts.exe`** — Drop into any folder and open `shortcuts-ui.exe` for the Windows 11 Settings GUI.
+- **`launcher.exe`** — Standalone COSMIC-style Win-key launcher + Settings GUI.
 - **`workspace.exe`** (+ optional `workspace.ini`) — Standalone virtual desktop switcher daemon.
 
-### 2. One-Line Install (Installs both `workspace` and `shortcuts`)
+### 2. One-Line Install (Installs `workspace`, `shortcuts`, and `launcher`)
 
 ```powershell
 irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/install.ps1 | iex
 ```
 
-This installs into `%LOCALAPPDATA%\windows-tweaks`, compiles all binaries locally, adds `workspace` and `shortcuts` to your user `PATH`, registers logon auto-start, and starts the background daemons.
+This installs into `%LOCALAPPDATA%\windows-tweaks`, compiles all binaries locally, adds `workspace`, `shortcuts`, and `launcher` to your user `PATH`, registers logon auto-start, and starts the background daemons.
 
 #### Install a Specific Tweak or Custom Options
 
@@ -38,6 +40,9 @@ $install = [scriptblock]::Create((irm https://raw.githubusercontent.com/ilickft/
 
 # Install only workspace
 & $install -Tweak workspace
+
+# Install only the COSMIC Start Menu launcher replacement
+& $install -Tweak launcher
 
 # Install with Administrator privileges (allows shortcuts over elevated apps like Task Manager)
 & $install -Elevated
@@ -59,6 +64,7 @@ Or run any tweak directly from the cloned repository without installing to `%LOC
 ```powershell
 .\tweaks\shortcuts\shortcuts.ps1       # Opens the Windows 11 Settings-style Shortcuts GUI
 .\tweaks\workspace\workspace.ps1 start # Starts the workspace daemon
+.\tweaks\launcher\launcher.ps1 start   # Starts the COSMIC Start Menu launcher daemon
 ```
 
 ---
@@ -94,7 +100,24 @@ workspace restart         # Stop, recompile if changed, and start
 workspace uninstall       # Remove logon startup and stop daemon
 ```
 
-See [tweaks/workspace/README.md](tweaks/workspace/README.md) and [tweaks/shortcuts/README.md](tweaks/shortcuts/README.md) for full configuration tables and command references.
+See [tweaks/workspace/README.md](tweaks/workspace/README.md) for full configuration tables and command references.
+
+### `launcher` — COSMIC-Style Start Menu Launcher
+
+- **`Win` key tap** — Opens or closes the floating COSMIC Launcher (`Win + E`, `Win + 1..9`, etc. continue to work normally)
+- **`Ctrl + 1..9`** — Focus/restore result `#1..#9` (shows open & **minimized** windows first when the search bar is empty)
+- **`=math` / `>cmd` / `?query`** — Inline calculator, PowerShell runner, or default-browser web search
+- **Optional Left & Right Widgets** — Off by default (`None`); enable `Clock`, `SystemStats`, `QuickActions`, `PinnedApps`, or `Note` on either side in `launcher settings`
+
+```powershell
+launcher                  # Start background launcher daemon
+launcher settings         # Open Windows 11 Settings-style configuration GUI
+launcher toggle           # Toggle launcher overlay from CLI
+launcher status           # Show PID, CPU, RAM, and widget configuration
+launcher uninstall        # Remove logon startup and restore Windows Start Menu
+```
+
+See [tweaks/workspace/README.md](tweaks/workspace/README.md), [tweaks/shortcuts/README.md](tweaks/shortcuts/README.md), and [tweaks/launcher/README.md](tweaks/launcher/README.md) for full configuration tables and command references.
 
 ---
 
@@ -107,6 +130,7 @@ See [tweaks/workspace/README.md](tweaks/workspace/README.md) and [tweaks/shortcu
 # Or uninstall a single tweak
 workspace uninstall
 shortcuts uninstall
+launcher uninstall
 ```
 
 ---

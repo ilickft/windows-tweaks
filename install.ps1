@@ -17,7 +17,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'workspace', 'shortcuts')]
+    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher')]
     [string]$Tweak = 'all',
 
     [string]$Dir = '',
@@ -67,11 +67,13 @@ function Invoke-WindowsTweaksInstall {
 
     $wsScript = Join-Path $scriptsDir 'workspace.ps1'
     $scScript = Join-Path $scriptsDir 'shortcuts.ps1'
+    $laScript = Join-Path $scriptsDir 'launcher.ps1'
 
     $localRoot = $null
     if (-not [string]::IsNullOrEmpty($LocalSourceDir)) {
         if ((Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\workspace\workspace.cs')) -or
-            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\shortcuts\shortcuts-daemon.cs'))) {
+            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\shortcuts\shortcuts-daemon.cs')) -or
+            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\launcher\launcher.cs'))) {
             $localRoot = $LocalSourceDir
         }
     }
@@ -139,6 +141,7 @@ function Invoke-WindowsTweaksInstall {
 
     $installWs = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'workspace')
     $installSc = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'shortcuts')
+    $installLa = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'launcher')
 
     if ($DoUninstall) {
         Write-Host "Uninstalling windows-tweaks ($SelectedTweak) from $InstallDir..." -ForegroundColor Yellow
@@ -147,6 +150,9 @@ function Invoke-WindowsTweaksInstall {
         }
         if ($installSc -and (Test-Path -LiteralPath $scScript)) {
             try { & $scScript uninstall } catch { }
+        }
+        if ($installLa -and (Test-Path -LiteralPath $laScript)) {
+            try { & $laScript uninstall } catch { }
         }
         if ($SelectedTweak -eq 'all') {
             Remove-FromUserPath -TargetBin $binDir
@@ -216,6 +222,25 @@ function Invoke-WindowsTweaksInstall {
         }
     }
 
+    if ($installLa) {
+        if (Test-Path -LiteralPath $laScript) {
+            try { & $laScript stop | Out-Null } catch { }
+        }
+        Write-Host "[launcher] Fetching files & compiling COSMIC launcher..." -ForegroundColor Yellow
+        Install-PayloadFile -RelPath 'tweaks\launcher\launcher.cs'  -Destination (Join-Path $scriptsDir 'launcher.cs')
+        Install-PayloadFile -RelPath 'tweaks\launcher\launcher.ps1' -Destination $laScript
+
+        $laCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\launcher.ps1`" %*`r`n"
+        Set-Content -LiteralPath (Join-Path $binDir 'launcher.cmd') -Value $laCmd -Encoding Ascii
+        & $laScript build
+
+        if ($SkipStartup) {
+            if ($UseElevated) { & $laScript start -Elevated } else { & $laScript start }
+        } else {
+            if ($UseElevated) { & $laScript install -Elevated } else { & $laScript install }
+        }
+    }
+
     Add-ToUserPath -TargetBin $binDir
 
     Write-Host ""
@@ -227,6 +252,9 @@ function Invoke-WindowsTweaksInstall {
     }
     if ($installSc) {
         Write-Host "  shortcuts   : running (Settings GUI)      -> run 'shortcuts' to open GUI" -ForegroundColor Cyan
+    }
+    if ($installLa) {
+        Write-Host "  launcher    : running (Win tap COSMIC)      -> run 'launcher settings' for widgets/options" -ForegroundColor Cyan
     }
 }
 

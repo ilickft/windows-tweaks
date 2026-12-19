@@ -32,7 +32,8 @@ jobs:
           $scripts = @(
             'install.ps1',
             'tweaks\workspace\workspace.ps1',
-            'tweaks\shortcuts\shortcuts.ps1'
+            'tweaks\shortcuts\shortcuts.ps1',
+            'tweaks\launcher\launcher.ps1'
           )
           $tokens = $null
           foreach ($path in $scripts) {
@@ -44,12 +45,13 @@ jobs:
           }
           Write-Host "All PowerShell scripts parsed cleanly."
 
-      - name: Build workspace and shortcuts EXEs
+      - name: Build workspace, shortcuts, and launcher EXEs
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           .\tweaks\workspace\workspace.ps1 build
           .\tweaks\shortcuts\shortcuts.ps1 build
+          .\tweaks\launcher\launcher.ps1 build
 
       - name: Smoke test built EXEs
         shell: powershell
@@ -70,6 +72,22 @@ jobs:
           }
           Remove-Item -Recurse -Force 'tweaks\shortcuts\config' -ErrorAction SilentlyContinue
 
+          $psi2 = New-Object System.Diagnostics.ProcessStartInfo
+          $psi2.FileName = (Resolve-Path 'tweaks\launcher\bin\launcher.exe').Path
+          $psi2.Arguments = '--status'
+          $psi2.UseShellExecute = $false
+          $psi2.RedirectStandardOutput = $true
+          $psi2.CreateNoWindow = $true
+          $p2 = [System.Diagnostics.Process]::Start($psi2)
+          $out2 = $p2.StandardOutput.ReadToEnd().Trim()
+          $p2.WaitForExit()
+          Write-Host "launcher.exe --status => $out2"
+          if ($out2 -notmatch 'replaceStart=True' -or $out2 -notmatch 'leftWidget=None' -or $out2 -notmatch 'rightWidget=None') {
+            throw "Unexpected launcher.exe --status output: $out2"
+          }
+          Remove-Item -Force 'tweaks\launcher\bin\launcher.json' -ErrorAction SilentlyContinue
+          Remove-Item -Force 'tweaks\launcher\launcher.json' -ErrorAction SilentlyContinue
+
       - name: Package release assets and checksums
         shell: powershell
         run: |
@@ -79,15 +97,16 @@ jobs:
           Copy-Item 'tweaks\workspace\bin\workspace.exe' 'release-assets\workspace.exe' -Force
           Copy-Item 'tweaks\shortcuts\bin\shortcuts.exe' 'release-assets\shortcuts.exe' -Force
           Copy-Item 'tweaks\shortcuts\bin\shortcuts-ui.exe' 'release-assets\shortcuts-ui.exe' -Force
+          Copy-Item 'tweaks\launcher\bin\launcher.exe' 'release-assets\launcher.exe' -Force
           Copy-Item 'tweaks\workspace\workspace.ini' 'release-assets\workspace.ini' -Force
 
           $stage = Join-Path $env:RUNNER_TEMP 'windows-tweaks-portable'
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force -Path "$stage\apps", "$stage\config", "$stage\scripts" | Out-Null
 
-          Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe' "$stage\apps\" -Force
+          Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe', 'release-assets\launcher.exe' "$stage\apps\" -Force
           Copy-Item 'tweaks\workspace\workspace.ini' "$stage\config\workspace.ini" -Force
-          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1' "$stage\scripts\" -Force
+          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1', 'tweaks\launcher\launcher.cs', 'tweaks\launcher\launcher.ps1' "$stage\scripts\" -Force
           Copy-Item 'README.md' "$stage\README.md" -Force
 
           Compress-Archive -Path "$stage\*" -DestinationPath 'release-assets\windows-tweaks-portable.zip' -Force
@@ -131,6 +150,7 @@ jobs:
             release-assets/workspace.exe
             release-assets/shortcuts.exe
             release-assets/shortcuts-ui.exe
+            release-assets/launcher.exe
             release-assets/workspace.ini
             release-assets/windows-tweaks-portable.zip
             release-assets/SHA256SUMS.txt
