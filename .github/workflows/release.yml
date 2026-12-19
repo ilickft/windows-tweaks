@@ -234,10 +234,10 @@ jobs:
           }
 
           $notes.Add('### Downloads')
-          $notes.Add('- `windows-tweaks-portable.zip` — Complete portable bundle (`apps/`, `config/`, `scripts/`)')
-          $notes.Add('- `launcher.exe` — COSMIC-style Start Menu replacement + Settings GUI')
-          $notes.Add('- `shortcuts-ui.exe` + `shortcuts.exe` — Windows 11 Settings Shortcut Customizer')
-          $notes.Add('- `workspace.exe` (+ `workspace.ini`) — Linux-style virtual workspace switcher')
+          $notes.Add('- `windows-tweaks-portable.zip` - Complete portable bundle (`apps/`, `config/`, `scripts/`)')
+          $notes.Add('- `launcher.exe` - COSMIC-style Start Menu replacement + Settings GUI')
+          $notes.Add('- `shortcuts-ui.exe` + `shortcuts.exe` - Windows 11 Settings Shortcut Customizer')
+          $notes.Add('- `workspace.exe` (+ `workspace.ini`) - Linux-style virtual workspace switcher')
           $notes.Add('')
 
           $repoSlug = '${{ github.repository }}'
@@ -247,7 +247,8 @@ jobs:
             $notes.Add("**Full Changelog**: https://github.com/$repoSlug/commits/$targetTag")
           }
 
-          Set-Content -Path 'release-notes.md' -Value ($notes -join "`n") -Encoding utf8
+          $notesPath = Join-Path (Get-Location).Path 'release-notes.md'
+          [System.IO.File]::WriteAllText($notesPath, ($notes -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
           Write-Host "Target release tag: $targetTag (previous: $prevTag)"
           Get-Content 'release-notes.md'
           "tag=$targetTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
