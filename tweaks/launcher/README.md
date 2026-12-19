@@ -39,6 +39,8 @@ launcher start -Elevated # Start elevated (Win-key replacement works over Admin 
 launcher stop            # Stop background daemon
 launcher restart         # Rebuild if source changed and restart
 launcher status          # Show PID, RAM, CPU, and active widget settings
-launcher install         # Auto-start hidden at Windows logon
-launcher uninstall       # Remove auto-start and stop daemon
+launcher install [-Elevated] # Auto-start hidden at Windows logon (prompts to disable SearchHost & StartMenuExperienceHost as Admin)
+launcher uninstall           # Remove auto-start, re-enable native Search/Start hosts if disabled (Admin), & stop
+launcher disable-hosts       # Kill & disable native SearchHost.exe & StartMenuExperienceHost.exe (Admin)
+launcher enable-hosts        # Re-enable native SearchHost.exe & StartMenuExperienceHost.exe (Admin)
 ```

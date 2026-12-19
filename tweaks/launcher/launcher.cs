@@ -1837,6 +1837,175 @@ namespace WindowsTweaks.Launcher
         }
     }
 
+    internal static class NativeHostsManager
+    {
+        public sealed class HostTarget
+        {
+            public readonly string ExeName;
+            public readonly string FullPath;
+            public HostTarget(string exeName, string fullPath)
+            {
+                ExeName = exeName;
+                FullPath = fullPath;
+            }
+        }
+
+        public const string DefaultIfeoSubKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
+        public const string MarkerSubKeyName = "WindowsTweaksDisabled";
+
+        public static readonly HostTarget[] Targets = new HostTarget[]
+        {
+            new HostTarget("SearchHost.exe", @"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"),
+            new HostTarget("StartMenuExperienceHost.exe", @"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe")
+        };
+
+        public static bool IsAdministrator()
+        {
+            try
+            {
+                WindowsPrincipal p = new WindowsPrincipal(WindowsIdentity.GetCurrent());
+                return p.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        public static bool IsDisabled()
+        {
+            return IsDisabledInRoot(Registry.LocalMachine, DefaultIfeoSubKey);
+        }
+
+        public static bool IsDisabledInRoot(RegistryKey root, string ifeoSubKey)
+        {
+            if (root == null) return false;
+            try
+            {
+                for (int i = 0; i < Targets.Length; i++)
+                {
+                    using (RegistryKey k = root.OpenSubKey(ifeoSubKey + "\\" + Targets[i].ExeName + "\\" + MarkerSubKeyName, false))
+                    {
+                        if (k != null) return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static void Disable(RegistryKey root, string ifeoSubKey, bool killRunning)
+        {
+            string dbg = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "systray.exe");
+            for (int i = 0; i < Targets.Length; i++)
+            {
+                HostTarget t = Targets[i];
+                using (RegistryKey exeKey = root.CreateSubKey(ifeoSubKey + "\\" + t.ExeName))
+                {
+                    if (exeKey == null) throw new InvalidOperationException("Failed to open IFEO key for " + t.ExeName);
+                    exeKey.SetValue("UseFilter", 1, RegistryValueKind.DWord);
+                    using (RegistryKey filterKey = exeKey.CreateSubKey(MarkerSubKeyName))
+                    {
+                        if (filterKey == null) throw new InvalidOperationException("Failed to open IFEO filter key for " + t.ExeName);
+                        filterKey.SetValue("FilterFullPath", t.FullPath, RegistryValueKind.String);
+                        filterKey.SetValue("Debugger", dbg, RegistryValueKind.String);
+                    }
+                }
+            }
+            if (killRunning) KillTargetProcesses();
+        }
+
+        public static void Enable(RegistryKey root, string ifeoSubKey)
+        {
+            for (int i = 0; i < Targets.Length; i++)
+            {
+                HostTarget t = Targets[i];
+                string exeRel = ifeoSubKey + "\\" + t.ExeName;
+                bool deleteExeKey = false;
+                using (RegistryKey exeKey = root.OpenSubKey(exeRel, true))
+                {
+                    if (exeKey == null) continue;
+                    exeKey.DeleteSubKeyTree(MarkerSubKeyName, false);
+                    if (exeKey.SubKeyCount == 0)
+                    {
+                        string[] valNames = exeKey.GetValueNames();
+                        bool onlyUseFilter = valNames.Length == 0 ||
+                            (valNames.Length == 1 && string.Equals(valNames[0], "UseFilter", StringComparison.OrdinalIgnoreCase));
+                        if (onlyUseFilter)
+                        {
+                            exeKey.DeleteValue("UseFilter", false);
+                            if (exeKey.ValueCount == 0) deleteExeKey = true;
+                        }
+                    }
+                }
+                if (deleteExeKey)
+                {
+                    using (RegistryKey ifeo = root.OpenSubKey(ifeoSubKey, true))
+                    {
+                        if (ifeo != null) ifeo.DeleteSubKey(t.ExeName, false);
+                    }
+                }
+            }
+        }
+
+        public static void KillTargetProcesses()
+        {
+            int curSession = Process.GetCurrentProcess().SessionId;
+            for (int i = 0; i < Targets.Length; i++)
+            {
+                HostTarget t = Targets[i];
+                string procName = System.IO.Path.GetFileNameWithoutExtension(t.ExeName);
+                Process[] procs = Process.GetProcessesByName(procName);
+                for (int j = 0; j < procs.Length; j++)
+                {
+                    Process p = procs[j];
+                    try
+                    {
+                        if (p.SessionId != curSession) continue;
+                        string exePath = Native.GetProcessExePath((uint)p.Id);
+                        if (string.IsNullOrEmpty(exePath) || string.Equals(exePath, t.FullPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            p.Kill();
+                            p.WaitForExit(1500);
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
+        public static bool RunElevatedCommand(string arg)
+        {
+            if (IsAdministrator())
+            {
+                try
+                {
+                    if (arg == "--disable-native-hosts") Disable(Registry.LocalMachine, DefaultIfeoSubKey, true);
+                    else if (arg == "--enable-native-hosts") Enable(Registry.LocalMachine, DefaultIfeoSubKey);
+                    return true;
+                }
+                catch { return false; }
+            }
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = Assembly.GetExecutingAssembly().Location;
+                psi.Arguments = arg;
+                psi.Verb = "runas";
+                psi.UseShellExecute = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    p.WaitForExit();
+                    return p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+    }
+
     internal sealed class LauncherSettingsWindow : Window
     {
         private readonly string _configPath;
@@ -1852,6 +2021,8 @@ namespace WindowsTweaks.Launcher
         private CheckBox _webChk;
         private CheckBox _animChk;
         private CheckBox _startupChk;
+        private CheckBox _disableNativeHostsChk;
+        private bool _suppressStartupPrompt;
         private ComboBox _posCombo;
         private ComboBox _leftWidgetCombo;
         private ComboBox _rightWidgetCombo;
@@ -1922,6 +2093,31 @@ namespace WindowsTweaks.Launcher
             _shellChk = AddToggleCard(stack, "Shell command prefix (> cmd)", "Run PowerShell commands directly using '>' prefix.", _cfg.EnableShellPrefix);
             _webChk = AddToggleCard(stack, "Web search prefix (? query)", "Search the web in your default browser using '?' prefix.", _cfg.EnableWebSearchPrefix);
             _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
+            _disableNativeHostsChk = AddToggleCard(stack, "Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Stops Windows native Search/Start processes while enabled; re-enabled automatically on uninstall.", NativeHostsManager.IsDisabled());
+            _startupChk.Checked += delegate
+            {
+                if (_suppressStartupPrompt || _disableNativeHostsChk.IsChecked == true) return;
+                MessageBoxResult r = MessageBox.Show(
+                    this,
+                    "Also kill and disable Windows' built-in SearchHost.exe and StartMenuExperienceHost.exe?\n\n" +
+                    "- Requires Administrator (UAC) approval when saving.\n" +
+                    "- Both will be re-enabled automatically when you disable startup or uninstall.",
+                    "Disable Native Start & Search Hosts?",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (r == MessageBoxResult.Yes)
+                {
+                    _disableNativeHostsChk.IsChecked = true;
+                }
+            };
+            _startupChk.Unchecked += delegate
+            {
+                if (_suppressStartupPrompt) return;
+                if (_disableNativeHostsChk.IsChecked == true)
+                {
+                    _disableNativeHostsChk.IsChecked = false;
+                }
+            };
 
             AddSectionLabel(stack, "Placement");
             _posCombo = new ComboBox { Style = WinTheme.CreateComboStyle(), Margin = new Thickness(0, 0, 0, 12) };
@@ -2065,6 +2261,22 @@ namespace WindowsTweaks.Launcher
                 }
             }
             catch { }
+
+            bool wantHostsDisabled = _disableNativeHostsChk != null && _disableNativeHostsChk.IsChecked == true;
+            bool currentlyDisabled = NativeHostsManager.IsDisabled();
+            if (wantHostsDisabled != currentlyDisabled)
+            {
+                bool ok = NativeHostsManager.RunElevatedCommand(wantHostsDisabled ? "--disable-native-hosts" : "--enable-native-hosts");
+                if (!ok)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Administrator approval was declined or failed, so SearchHost.exe and StartMenuExperienceHost.exe were not changed.",
+                        "Administrator Required",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
 
             if (_onSaved != null) _onSaved();
             Close();
@@ -3113,14 +3325,37 @@ namespace WindowsTweaks.Launcher
                 }
                 return 0;
             }
+            if (cmd == "--disable-native-hosts")
+            {
+                try
+                {
+                    NativeHostsManager.Disable(Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
+                    return 0;
+                }
+                catch (UnauthorizedAccessException) { return 5; }
+                catch (System.Security.SecurityException) { return 5; }
+                catch { return 1; }
+            }
+            if (cmd == "--enable-native-hosts")
+            {
+                try
+                {
+                    NativeHostsManager.Enable(Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey);
+                    return 0;
+                }
+                catch (UnauthorizedAccessException) { return 5; }
+                catch (System.Security.SecurityException) { return 5; }
+                catch { return 1; }
+            }
             if (cmd == "--status")
             {
                 if (!Console.IsOutputRedirected) Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
                 bool running = LauncherApp.IsDaemonRunning();
                 string cfgPath = args.Length > 1 ? args[1] : LauncherConfig.DefaultConfigPath();
                 LauncherConfig cfg = LauncherConfig.LoadOrSeed(cfgPath);
-                Console.WriteLine(string.Format("running={0};replaceStart={1};leftWidget={2};rightWidget={3};config={4}",
-                    running, cfg.ReplaceStartMenu, cfg.LeftWidget, cfg.RightWidget, cfgPath));
+                bool hostsDisabled = NativeHostsManager.IsDisabled();
+                Console.WriteLine(string.Format("running={0};replaceStart={1};leftWidget={2};rightWidget={3};hostsDisabled={4};config={5}",
+                    running, cfg.ReplaceStartMenu, cfg.LeftWidget, cfg.RightWidget, hostsDisabled, cfgPath));
                 return running ? 0 : 1;
             }
             return 2;

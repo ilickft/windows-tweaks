@@ -3,6 +3,16 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.3.0 — Optional Native Start/Search Host Disable & Restore
+
+### Added
+- **Optional Kill & Disable for Native Windows Hosts (`SearchHost.exe` & `StartMenuExperienceHost.exe`)**:
+  - When setting `launcher` to run at Windows logon (`launcher install`, `install.ps1`, or toggling **"Run Launcher at Windows logon"** in `launcher settings`), prompts the user if they want to kill and disable:
+    - `C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe`
+    - `C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe`
+  - Uses Administrator UAC (`RunAs`) only when opted in, registering scoped IFEO `UseFilter` + `FilterFullPath` debugger blocks before terminating running instances.
+  - **Automatic Re-enable on Uninstall / Disable**: Running `launcher uninstall`, `install.ps1 -Uninstall`, `launcher enable-hosts`, or unchecking logon startup / host block in `launcher settings` prompts for Administrator approval (when disabled) and cleanly restores both native hosts.
+
 ## v1.2.0 — Start Menu Scroll Fix & Compact Pill Scrollbars
 
 ### Fixed

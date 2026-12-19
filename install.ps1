@@ -25,7 +25,9 @@ param(
     [switch]$NoStartup,
     [switch]$ForceConfig,
     [switch]$OpenGui,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [ValidateSet('ask', 'yes', 'no')]
+    [string]$DisableSystemHosts = 'ask'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,7 +50,8 @@ function Invoke-WindowsTweaksInstall {
         [switch]$SkipStartup,
         [switch]$OverwriteConfig,
         [switch]$LaunchGui,
-        [switch]$DoUninstall
+        [switch]$DoUninstall,
+        [string]$HostDisableMode = 'ask'
     )
 
     try {
@@ -237,7 +240,11 @@ function Invoke-WindowsTweaksInstall {
         if ($SkipStartup) {
             if ($UseElevated) { & $laScript start -Elevated } else { & $laScript start }
         } else {
-            if ($UseElevated) { & $laScript install -Elevated } else { & $laScript install }
+            if ($UseElevated) {
+                & $laScript install -Elevated -DisableSystemHosts $HostDisableMode
+            } else {
+                & $laScript install -DisableSystemHosts $HostDisableMode
+            }
         }
     }
 
@@ -258,4 +265,4 @@ function Invoke-WindowsTweaksInstall {
     }
 }
 
-Invoke-WindowsTweaksInstall -SelectedTweak $Tweak -InstallDir $Dir -LocalSourceDir $scriptRoot -UseElevated:$Elevated -SkipStartup:$NoStartup -OverwriteConfig:$ForceConfig -LaunchGui:$OpenGui -DoUninstall:$Uninstall
+Invoke-WindowsTweaksInstall -SelectedTweak $Tweak -InstallDir $Dir -LocalSourceDir $scriptRoot -UseElevated:$Elevated -SkipStartup:$NoStartup -OverwriteConfig:$ForceConfig -LaunchGui:$OpenGui -DoUninstall:$Uninstall -HostDisableMode $DisableSystemHosts

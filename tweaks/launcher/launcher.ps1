@@ -16,10 +16,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('start', 'stop', 'restart', 'status', 'build', 'reload', 'toggle', 'settings', 'install', 'uninstall', 'config', 'help', '')]
+    [ValidateSet('start', 'stop', 'restart', 'status', 'build', 'reload', 'toggle', 'settings', 'install', 'uninstall', 'disable-hosts', 'enable-hosts', 'config', 'help', '')]
     [string]$Action = '',
 
-    [switch]$Elevated
+    [switch]$Elevated,
+
+    [ValidateSet('ask', 'yes', 'no')]
+    [string]$DisableSystemHosts = 'ask'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -194,6 +197,37 @@ function Show-Status {
     Write-Host "Config : $ConfigPath"
 }
 
+function Test-IsAdmin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $p = New-Object Security.Principal.WindowsPrincipal($id)
+    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-NativeHostsDisabled {
+    $base = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
+    foreach ($name in @('SearchHost.exe', 'StartMenuExperienceHost.exe')) {
+        if (Test-Path -LiteralPath (Join-Path $base "$name\WindowsTweaksDisabled")) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Invoke-ElevatedHostToggle {
+    param([Parameter(Mandatory=$true)][string]$ArgFlag)
+    $null = Invoke-Build
+    if (Test-IsAdmin) {
+        $res = Invoke-ExeSync -Arguments @($ArgFlag)
+        return ($res.ExitCode -eq 0)
+    }
+    try {
+        $p = Start-Process -FilePath $ExePath -ArgumentList @($ArgFlag) -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+        return ($null -ne $p -and $p.ExitCode -eq 0)
+    } catch {
+        return $false
+    }
+}
+
 function Install-Startup {
     $null = Invoke-Build
     if ($Elevated) {
@@ -212,12 +246,42 @@ function Install-Startup {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
         Write-Host "Installed startup entry at $RunKeyPath\$TaskName." -ForegroundColor Green
     }
+
+    $wantDisable = $false
+    if ($DisableSystemHosts -eq 'yes') {
+        $wantDisable = $true
+    } elseif ($DisableSystemHosts -eq 'ask' -and (-not (Test-NativeHostsDisabled))) {
+        if ([Environment]::UserInteractive -and (-not [Console]::IsInputRedirected)) {
+            Write-Host ""
+            Write-Host "Optional (requires Administrator UAC prompt):" -ForegroundColor Yellow
+            Write-Host "  Kill & disable native Windows SearchHost.exe and StartMenuExperienceHost.exe?"
+            Write-Host "  (They will be re-enabled automatically on 'launcher uninstall'.)"
+            $ans = Read-Host "Disable native Windows SearchHost & StartMenuExperienceHost? [y/N]"
+            if ($ans -match '^(y|yes)$') { $wantDisable = $true }
+        }
+    }
+
+    if ($wantDisable) {
+        if (Invoke-ElevatedHostToggle -ArgFlag '--disable-native-hosts') {
+            Write-Host "Killed and disabled SearchHost.exe & StartMenuExperienceHost.exe." -ForegroundColor Green
+        } else {
+            Write-Warning "Administrator prompt was cancelled or failed; native Start/Search hosts remain enabled."
+        }
+    }
 }
 
 function Uninstall-Startup {
     Remove-ItemProperty -Path $RunKeyPath -Name $TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Stop-Daemon
+    if (Test-NativeHostsDisabled) {
+        Write-Host "Re-enabling SearchHost.exe and StartMenuExperienceHost.exe (Administrator required)..." -ForegroundColor Yellow
+        if (Invoke-ElevatedHostToggle -ArgFlag '--enable-native-hosts') {
+            Write-Host "Re-enabled native SearchHost.exe & StartMenuExperienceHost.exe." -ForegroundColor Green
+        } else {
+            Write-Warning "Administrator prompt was cancelled; SearchHost.exe & StartMenuExperienceHost.exe are still disabled. Run 'launcher enable-hosts' as Admin to restore them."
+        }
+    }
     Write-Host "Uninstalled launcher startup entries." -ForegroundColor Green
 }
 
@@ -242,8 +306,10 @@ Commands:
   launcher status             Show PID, CPU, RAM, and widget configuration
   launcher reload             Reload launcher.json
   launcher build              Compile launcher.exe
-  launcher install [-Elevated] Auto-start at Windows logon
-  launcher uninstall          Remove auto-start & stop
+  launcher install [-Elevated] Auto-start at Windows logon (asks whether to disable native Search/Start hosts)
+  launcher uninstall          Remove auto-start, re-enable native Search/Start hosts (Admin if disabled), & stop
+  launcher disable-hosts      Kill & disable native SearchHost.exe & StartMenuExperienceHost.exe (Admin)
+  launcher enable-hosts       Re-enable native SearchHost.exe & StartMenuExperienceHost.exe (Admin)
   launcher config             Print launcher.json path
 "@
 }
@@ -282,6 +348,22 @@ switch ($Action.ToLowerInvariant()) {
     'status' { Show-Status }
     'install' { Install-Startup; Start-Daemon }
     'uninstall' { Uninstall-Startup }
+    'disable-hosts' {
+        if (Invoke-ElevatedHostToggle -ArgFlag '--disable-native-hosts') {
+            Write-Host "Killed and disabled SearchHost.exe & StartMenuExperienceHost.exe." -ForegroundColor Green
+        } else {
+            Write-Warning "Administrator prompt was cancelled or failed."
+            exit 1
+        }
+    }
+    'enable-hosts' {
+        if (Invoke-ElevatedHostToggle -ArgFlag '--enable-native-hosts') {
+            Write-Host "Re-enabled SearchHost.exe & StartMenuExperienceHost.exe." -ForegroundColor Green
+        } else {
+            Write-Warning "Administrator prompt was cancelled or failed."
+            exit 1
+        }
+    }
     'config' { Write-Host "Config path: $ConfigPath" -ForegroundColor Cyan }
     'help' { Show-Help }
 }
