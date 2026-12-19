@@ -1,0 +1,136 @@
+name: Build & Publish Windows Tweaks EXEs
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build EXEs & Publish GitHub Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate PowerShell scripts
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scripts = @(
+            'install.ps1',
+            'tweaks\workspace\workspace.ps1',
+            'tweaks\shortcuts\shortcuts.ps1'
+          )
+          $tokens = $null
+          foreach ($path in $scripts) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              throw "Parse errors in $path"
+            }
+          }
+          Write-Host "All PowerShell scripts parsed cleanly."
+
+      - name: Build workspace and shortcuts EXEs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\tweaks\workspace\workspace.ps1 build
+          .\tweaks\shortcuts\shortcuts.ps1 build
+
+      - name: Smoke test built EXEs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Resolve-Path 'tweaks\shortcuts\bin\shortcuts.exe').Path
+          $psi.Arguments = '--status'
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardOutput = $true
+          $psi.CreateNoWindow = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $out = $p.StandardOutput.ReadToEnd().Trim()
+          $p.WaitForExit()
+          Write-Host "shortcuts.exe --status => $out"
+          if ($out -notmatch 'total=55' -or $out -notmatch 'activeHooks=0') {
+            throw "Unexpected shortcuts.exe --status output: $out"
+          }
+          Remove-Item -Recurse -Force 'tweaks\shortcuts\config' -ErrorAction SilentlyContinue
+
+      - name: Package release assets and checksums
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
+
+          Copy-Item 'tweaks\workspace\bin\workspace.exe' 'release-assets\workspace.exe' -Force
+          Copy-Item 'tweaks\shortcuts\bin\shortcuts.exe' 'release-assets\shortcuts.exe' -Force
+          Copy-Item 'tweaks\shortcuts\bin\shortcuts-ui.exe' 'release-assets\shortcuts-ui.exe' -Force
+          Copy-Item 'tweaks\workspace\workspace.ini' 'release-assets\workspace.ini' -Force
+
+          $stage = Join-Path $env:RUNNER_TEMP 'windows-tweaks-portable'
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path "$stage\apps", "$stage\config", "$stage\scripts" | Out-Null
+
+          Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe' "$stage\apps\" -Force
+          Copy-Item 'tweaks\workspace\workspace.ini' "$stage\config\workspace.ini" -Force
+          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1' "$stage\scripts\" -Force
+          Copy-Item 'README.md' "$stage\README.md" -Force
+
+          Compress-Archive -Path "$stage\*" -DestinationPath 'release-assets\windows-tweaks-portable.zip' -Force
+
+          $sums = Get-ChildItem 'release-assets' -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          Set-Content -Path 'release-assets\SHA256SUMS.txt' -Value $sums -Encoding Ascii
+          Get-Content 'release-assets\SHA256SUMS.txt'
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-tweaks-exes
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Determine release tag
+        id: tag
+        shell: powershell
+        run: |
+          if ('${{ github.ref }}'.StartsWith('refs/tags/')) {
+            $t = '${{ github.ref_name }}'
+          } elseif ('${{ inputs.release_tag }}' -ne '') {
+            $t = '${{ inputs.release_tag }}'
+          } else {
+            $t = 'v1.0.0'
+          }
+          "tag=$t" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "Windows Tweaks ${{ steps.tag.outputs.tag }}"
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release-assets/workspace.exe
+            release-assets/shortcuts.exe
+            release-assets/shortcuts-ui.exe
+            release-assets/workspace.ini
+            release-assets/windows-tweaks-portable.zip
+            release-assets/SHA256SUMS.txt

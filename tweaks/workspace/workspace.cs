@@ -483,8 +483,9 @@ namespace WorkspaceManager
             if (File.Exists(sibling)) return sibling;
             string parentIni = Path.GetFullPath(Path.Combine(exeDir, "..\\workspace.ini"));
             if (File.Exists(parentIni)) return parentIni;
-            string parentConfig = Path.GetFullPath(Path.Combine(exeDir, "..\\config\\workspace.ini"));
-            return parentConfig;
+            string parentCfgDir = Path.GetFullPath(Path.Combine(exeDir, "..\\config"));
+            if (Directory.Exists(parentCfgDir)) return Path.Combine(parentCfgDir, "workspace.ini");
+            return sibling;
         }
 
         public static WorkspaceConfig Load(string path)

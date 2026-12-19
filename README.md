@@ -13,7 +13,14 @@ A collection of lightweight, zero-bloat Windows 11 tweaks compiled natively from
 
 ## Installation
 
-### 1. One-Line Install (Installs both `workspace` and `shortcuts`)
+### 1. Pre-built EXEs (GitHub Releases)
+
+Download ready-to-run binaries directly from the **[Releases page](https://github.com/ilickft/windows-tweaks/releases/latest)**:
+- **`windows-tweaks-portable.zip`** — Complete portable bundle (`apps/`, `config/`, `scripts/`).
+- **`shortcuts-ui.exe`** + **`shortcuts.exe`** — Drop into any folder and open `shortcuts-ui.exe` for the Windows 11 Settings GUI.
+- **`workspace.exe`** (+ optional `workspace.ini`) — Standalone virtual desktop switcher daemon.
+
+### 2. One-Line Install (Installs both `workspace` and `shortcuts`)
 
 ```powershell
 irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/install.ps1 | iex
@@ -39,7 +46,7 @@ $install = [scriptblock]::Create((irm https://raw.githubusercontent.com/ilickft/
 & $install -Dir "$HOME\tools\windows-tweaks" -NoStartup
 ```
 
-### 2. Local / Manual Install (`git clone`)
+### 3. Local / Manual Install (`git clone`)
 
 ```powershell
 git clone https://github.com/ilickft/windows-tweaks.git

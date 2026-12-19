@@ -425,13 +425,13 @@ namespace WindowsTweaks.Shortcuts
             if (File.Exists(sibling)) return sibling;
 
             string parent = Path.GetFullPath(Path.Combine(baseDir, ".."));
-            string cfgFolder = Path.Combine(parent, "config");
-            if (Directory.Exists(cfgFolder)) return Path.Combine(cfgFolder, "shortcuts.json");
+            string parentCfg = Path.Combine(parent, "config");
+            if (Directory.Exists(parentCfg)) return Path.Combine(parentCfg, "shortcuts.json");
 
-            string localCfg = Path.Combine(baseDir, "config\\shortcuts.json");
-            if (Directory.Exists(Path.GetDirectoryName(localCfg))) return localCfg;
+            string localCfg = Path.Combine(baseDir, "config");
+            if (Directory.Exists(localCfg)) return Path.Combine(localCfg, "shortcuts.json");
 
-            return Path.Combine(parent, "config\\shortcuts.json");
+            return sibling;
         }
 
         public static List<ShortcutEntry> LoadOrSeed(string path)
