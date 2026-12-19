@@ -1,0 +1,4 @@
+apps/*.exe
+*.exe
+logs/
+temp/

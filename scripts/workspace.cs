@@ -1,0 +1,1777 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+
+namespace WorkspaceManager
+{
+    internal static class Native
+    {
+        public const int WH_KEYBOARD_LL = 13;
+        public const int WH_MOUSE_LL = 14;
+
+        public const int WM_KEYDOWN = 0x0100;
+        public const int WM_KEYUP = 0x0101;
+        public const int WM_SYSKEYDOWN = 0x0104;
+        public const int WM_SYSKEYUP = 0x0105;
+        public const int WM_MOUSEWHEEL = 0x020A;
+        public const int WM_QUIT = 0x0012;
+        public const int WM_APP = 0x8000;
+
+        public const int WM_APP_ACTION = WM_APP + 1;
+        public const int WM_APP_HOOK_MOUSE = WM_APP + 2;
+        public const int WM_APP_UNHOOK_MOUSE = WM_APP + 3;
+
+        public const uint PM_REMOVE = 0x0001;
+        public const uint INFINITE = 0xFFFFFFFF;
+        public const uint QS_ALLINPUT = 0x04FF;
+        public const uint MWMO_INPUTAVAILABLE = 0x0004;
+
+        public const int VK_SHIFT = 0x10;
+        public const int VK_CONTROL = 0x11;
+        public const int VK_MENU = 0x12;
+        public const int VK_PRIOR = 0x21; // PageUp
+        public const int VK_NEXT = 0x22;  // PageDown
+        public const int VK_LWIN = 0x5B;
+        public const int VK_RWIN = 0x5C;
+        public const int VK_LSHIFT = 0xA0;
+        public const int VK_RSHIFT = 0xA1;
+        public const int VK_LCONTROL = 0xA2;
+        public const int VK_RCONTROL = 0xA3;
+        public const int VK_LMENU = 0xA4;
+        public const int VK_RMENU = 0xA5;
+        public const int VK_OEM_3 = 0xC0; // Backtick / Tilde
+        public const ushort VK_MASK = 0xFF;
+
+        public const uint LLKHF_EXTENDED = 0x01;
+        public const uint LLKHF_INJECTED = 0x10;
+        public const uint LLKHF_ALTDOWN = 0x20;
+        public const uint LLKHF_UP = 0x80;
+
+        public const uint INPUT_KEYBOARD = 1;
+        public const uint KEYEVENTF_KEYUP = 0x0002;
+
+        public const int GWL_EXSTYLE = -20;
+        public const long WS_EX_TOOLWINDOW = 0x00000080L;
+        public const long WS_EX_APPWINDOW = 0x00040000L;
+        public const long WS_EX_NOACTIVATE = 0x08000000L;
+        public const uint GW_OWNER = 4;
+        public const int DWMWA_CLOAKED = 14;
+        public const uint SW_RESTORE = 9;
+        public const uint ASFW_ANY = 0xFFFFFFFF;
+        public const uint ATTACH_PARENT_PROCESS = 0xFFFFFFFF;
+
+        public static readonly IntPtr MY_EXTRA_INFO = new IntPtr(0x4B575350); // "KWSP"
+
+        public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public POINT pt;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        public struct INPUTUNION
+        {
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public long padding0;
+            [FieldOffset(8)] public long padding1;
+            [FieldOffset(16)] public long padding2;
+            [FieldOffset(24)] public long padding3;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct INPUT
+        {
+            public uint type;
+            public INPUTUNION u;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct OSVERSIONINFOEXW
+        {
+            public uint dwOSVersionInfoSize;
+            public uint dwMajorVersion;
+            public uint dwMinorVersion;
+            public uint dwBuildNumber;
+            public uint dwPlatformId;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string szCSDVersion;
+            public ushort wServicePackMajor;
+            public ushort wServicePackMinor;
+            public ushort wSuiteMask;
+            public byte wProductType;
+            public byte wReserved;
+        }
+
+        [DllImport("ntdll.dll")]
+        public static extern int RtlGetVersion(ref OSVERSIONINFOEXW lpVersionInformation);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll")]
+        public static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool AttachConsole(uint dwProcessId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint SendInput(uint nInputs, [MarshalAs(UnmanagedType.LPArray), In] INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        public static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+        [DllImport("user32.dll")]
+        public static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+        [DllImport("user32.dll")]
+        public static extern bool TranslateMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern uint MsgWaitForMultipleObjectsEx(uint nCount, IntPtr[] pHandles, uint dwMilliseconds, uint dwWakeMask, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetShellWindow();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+        private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        public static long GetWindowLongPtr(IntPtr hWnd, int nIndex)
+        {
+            return IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex).ToInt64() : GetWindowLong32(hWnd, nIndex);
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern int GetWindowTextLength(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        [DllImport("combase.dll", CharSet = CharSet.Unicode)]
+        public static extern int WindowsCreateString(string sourceString, int length, out IntPtr hstring);
+
+        [DllImport("combase.dll")]
+        public static extern int WindowsDeleteString(IntPtr hstring);
+
+        [DllImport("combase.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr WindowsGetStringRawBuffer(IntPtr hstring, out uint length);
+
+        public static uint GetWindowsBuildNumber()
+        {
+            OSVERSIONINFOEXW osvi = new OSVERSIONINFOEXW();
+            osvi.dwOSVersionInfoSize = (uint)Marshal.SizeOf(typeof(OSVERSIONINFOEXW));
+            if (RtlGetVersion(ref osvi) == 0)
+                return osvi.dwBuildNumber;
+            return (uint)Environment.OSVersion.Version.Build;
+        }
+
+        public static void TrimWorkingSet()
+        {
+            try
+            {
+                SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+            }
+            catch { }
+        }
+
+        public static string HStringToString(IntPtr hstring)
+        {
+            if (hstring == IntPtr.Zero) return string.Empty;
+            try
+            {
+                uint len;
+                IntPtr ptr = WindowsGetStringRawBuffer(hstring, out len);
+                if (ptr == IntPtr.Zero || len == 0) return string.Empty;
+                return Marshal.PtrToStringUni(ptr, (int)len);
+            }
+            finally
+            {
+                WindowsDeleteString(hstring);
+            }
+        }
+    }
+
+    internal static class Guids
+    {
+        public static readonly Guid CLSID_ImmersiveShell = new Guid("C2F03A33-21F5-47FA-B4BB-156362A2F239");
+        public static readonly Guid CLSID_VirtualDesktopManagerInternal = new Guid("C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B");
+        public static readonly Guid CLSID_ApplicationViewCollection = new Guid("1841C6D7-4F9D-42C0-AF41-8747538F10E5");
+        public static readonly Guid CLSID_VirtualDesktopPinnedApps = new Guid("B5A399E7-1C87-46B8-88E9-FC5747B171BD");
+        public static readonly Guid CLSID_VirtualDesktopManager = new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A");
+
+        public static readonly Guid IID_IServiceProvider = new Guid("6D5140C1-7436-11CE-8034-00AA006009FA");
+        public static readonly Guid IID_IObjectArray = new Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9");
+        public static readonly Guid IID_IApplicationViewCollection = new Guid("1841C6D7-4F9D-42C0-AF41-8747538F10E5");
+        public static readonly Guid IID_IVirtualDesktopPinnedApps = new Guid("4CE81583-1E4C-4632-A621-07A53543148F");
+        public static readonly Guid IID_IVirtualDesktopManager = new Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B");
+
+        // Windows 11 22H2 / 23H2 / 24H2 / 25H2 / 26H2
+        public static readonly Guid IID_IVirtualDesktop_Win11_23H2 = new Guid("3F07F4BE-B107-441A-AF0F-39D82529072C");
+        public static readonly Guid IID_IVirtualDesktopMgrInternal_Win11_23H2 = new Guid("53F5CA0B-158F-4124-900C-057158060B27");
+
+        // Windows 11 21H2 / early 22H2 (build 22000 - 22620)
+        public static readonly Guid IID_IVirtualDesktop_Win11_21H2 = new Guid("536D3495-B208-4CC9-AE26-DE8111275BF8");
+        public static readonly Guid IID_IVirtualDesktopMgrInternal_Win11_21H2 = new Guid("B2F925B9-5A0F-4D2E-9F4D-2B1507593C10");
+        public static readonly Guid IID_IVirtualDesktopMgrInternal_Win11_22H2_Alt = new Guid("A3175F2D-239C-4BD2-8AA0-EEBA8B0B138E");
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("6D5140C1-7436-11CE-8034-00AA006009FA")]
+    internal interface IServiceProvider10
+    {
+        [PreserveSig]
+        int QueryService(ref Guid guidService, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppvObject);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9")]
+    internal interface IObjectArray
+    {
+        void GetCount(out uint count);
+        [PreserveSig]
+        int GetAt(uint index, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object obj);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B")]
+    internal interface IVirtualDesktopManager
+    {
+        [PreserveSig]
+        int IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow, [MarshalAs(UnmanagedType.Bool)] out bool onCurrentDesktop);
+        [PreserveSig]
+        int GetWindowDesktopId(IntPtr topLevelWindow, out Guid desktopId);
+        [PreserveSig]
+        int MoveWindowToDesktop(IntPtr topLevelWindow, ref Guid desktopId);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("372E1D3B-38D3-42E4-A15B-8AB2B178F513")]
+    internal interface IApplicationView
+    {
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("1841C6D7-4F9D-42C0-AF41-8747538F10E5")]
+    internal interface IApplicationViewCollection
+    {
+        int GetViews(out IObjectArray array);
+        int GetViewsByZOrder(out IObjectArray array);
+        int GetViewsByAppUserModelId(string id, out IObjectArray array);
+        [PreserveSig]
+        int GetViewForHwnd(IntPtr hwnd, out IApplicationView view);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("4CE81583-1E4C-4632-A621-07A53543148F")]
+    internal interface IVirtualDesktopPinnedApps
+    {
+        bool IsAppIdPinned([MarshalAs(UnmanagedType.LPWStr)] string appId);
+        void PinAppID([MarshalAs(UnmanagedType.LPWStr)] string appId);
+        void UnpinAppID([MarshalAs(UnmanagedType.LPWStr)] string appId);
+        bool IsViewPinned(IApplicationView applicationView);
+        void PinView(IApplicationView applicationView);
+        void UnpinView(IApplicationView applicationView);
+    }
+
+    // Win11 23H2+ (22631 / 26100 / 26200 / 26300) IVirtualDesktop (7 slots)
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("3F07F4BE-B107-441A-AF0F-39D82529072C")]
+    internal interface IVirtualDesktop24H2
+    {
+        bool IsViewVisible(IApplicationView view);
+        Guid GetId();
+        IntPtr GetName();
+        IntPtr GetWallpaperPath();
+    }
+
+    // Win11 24H2+ / 26100+ / 26300 IVirtualDesktopManagerInternal (25 slots verified via actxprxy.dll)
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("53F5CA0B-158F-4124-900C-057158060B27")]
+    internal interface IVirtualDesktopManagerInternal24H2
+    {
+        int GetCount();
+        void MoveViewToDesktop(IApplicationView view, IVirtualDesktop24H2 desktop);
+        bool CanViewMoveDesktops(IApplicationView view);
+        IVirtualDesktop24H2 GetCurrentDesktop();
+        void GetDesktops(out IObjectArray desktops);
+        [PreserveSig]
+        int GetAdjacentDesktop(IVirtualDesktop24H2 from, int direction, out IVirtualDesktop24H2 desktop);
+        void SwitchDesktop(IVirtualDesktop24H2 desktop);
+        void SwitchDesktopAndMoveForegroundView(IVirtualDesktop24H2 desktop);
+        IVirtualDesktop24H2 CreateDesktop();
+        void MoveDesktop(IVirtualDesktop24H2 desktop, int nIndex);
+        void RemoveDesktop(IVirtualDesktop24H2 desktop, IVirtualDesktop24H2 fallback);
+        IVirtualDesktop24H2 FindDesktop(ref Guid desktopId);
+        void GetDesktopSwitchIncludeExcludeViews(IVirtualDesktop24H2 desktop, out IObjectArray unknown1, out IObjectArray unknown2);
+        void SetDesktopName(IVirtualDesktop24H2 desktop, IntPtr name);
+        void SetDesktopWallpaper(IVirtualDesktop24H2 desktop, IntPtr path);
+        void UpdateWallpaperPathForAllDesktops(IntPtr path);
+        void CopyDesktopState(IApplicationView view0, IApplicationView view1);
+        void CreateRemoteDesktop(IntPtr path, out IVirtualDesktop24H2 desktop);
+        void SwitchRemoteDesktop(IVirtualDesktop24H2 desktop, int switchType);
+        void SwitchDesktopWithAnimation(IVirtualDesktop24H2 desktop);
+        void GetLastActiveDesktop(out IVirtualDesktop24H2 desktop);
+        void WaitForAnimationToComplete();
+    }
+
+    // Win11 22H2 / 23H2 (22621..26099) IVirtualDesktopManagerInternal (24 slots - CreateDesktop at slot 10)
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("53F5CA0B-158F-4124-900C-057158060B27")]
+    internal interface IVirtualDesktopManagerInternal23H2
+    {
+        int GetCount();
+        void MoveViewToDesktop(IApplicationView view, IVirtualDesktop24H2 desktop);
+        bool CanViewMoveDesktops(IApplicationView view);
+        IVirtualDesktop24H2 GetCurrentDesktop();
+        void GetDesktops(out IObjectArray desktops);
+        [PreserveSig]
+        int GetAdjacentDesktop(IVirtualDesktop24H2 from, int direction, out IVirtualDesktop24H2 desktop);
+        void SwitchDesktop(IVirtualDesktop24H2 desktop);
+        IVirtualDesktop24H2 CreateDesktop();
+        void MoveDesktop(IVirtualDesktop24H2 desktop, int nIndex);
+        void RemoveDesktop(IVirtualDesktop24H2 desktop, IVirtualDesktop24H2 fallback);
+        IVirtualDesktop24H2 FindDesktop(ref Guid desktopId);
+        void GetDesktopSwitchIncludeExcludeViews(IVirtualDesktop24H2 desktop, out IObjectArray unknown1, out IObjectArray unknown2);
+        void SetDesktopName(IVirtualDesktop24H2 desktop, IntPtr name);
+        void SetDesktopWallpaper(IVirtualDesktop24H2 desktop, IntPtr path);
+        void UpdateWallpaperPathForAllDesktops(IntPtr path);
+        void CopyDesktopState(IApplicationView view0, IApplicationView view1);
+        void CreateRemoteDesktop(IntPtr path, out IVirtualDesktop24H2 desktop);
+        void SwitchRemoteDesktop(IVirtualDesktop24H2 desktop, int switchType);
+        void SwitchDesktopWithAnimation(IVirtualDesktop24H2 desktop);
+        void GetLastActiveDesktop(out IVirtualDesktop24H2 desktop);
+        void WaitForAnimationToComplete();
+    }
+
+    internal sealed class WorkspaceConfig
+    {
+        public bool Animate = false;
+        public bool FollowOnMove = true;
+        public bool AltSilentMove = true;
+        public bool AutoBackAndForth = false;
+        public bool BacktickToggle = true;
+        public bool PageScroll = true;
+        public bool WheelScroll = true;
+        public bool WrapAround = true;
+        public string PruneEmpty = "auto"; // auto | true | false
+        public bool FocusRestore = true;
+        public bool NameWorkspaces = false;
+        public int MaxWorkspaces = 9;
+
+        public static string DefaultConfigPath()
+        {
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+            string sibling = Path.Combine(exeDir, "workspace.ini");
+            if (File.Exists(sibling)) return sibling;
+            string parentConfig = Path.GetFullPath(Path.Combine(exeDir, "..\\config\\workspace.ini"));
+            return parentConfig;
+        }
+
+        public static WorkspaceConfig Load(string path)
+        {
+            WorkspaceConfig cfg = new WorkspaceConfig();
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return cfg;
+
+            try
+            {
+                string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+                foreach (string raw in lines)
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+
+                    string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    string v = line.Substring(eq + 1).Trim();
+                    int commentIdx = v.IndexOf('#');
+                    if (commentIdx >= 0) v = v.Substring(0, commentIdx).Trim();
+
+                    switch (k)
+                    {
+                        case "animate": cfg.Animate = ParseBool(v, cfg.Animate); break;
+                        case "follow_on_move": cfg.FollowOnMove = ParseBool(v, cfg.FollowOnMove); break;
+                        case "alt_silent_move": cfg.AltSilentMove = ParseBool(v, cfg.AltSilentMove); break;
+                        case "auto_back_and_forth": cfg.AutoBackAndForth = ParseBool(v, cfg.AutoBackAndForth); break;
+                        case "backtick_toggle": cfg.BacktickToggle = ParseBool(v, cfg.BacktickToggle); break;
+                        case "page_scroll": cfg.PageScroll = ParseBool(v, cfg.PageScroll); break;
+                        case "wheel_scroll": cfg.WheelScroll = ParseBool(v, cfg.WheelScroll); break;
+                        case "wrap_around": cfg.WrapAround = ParseBool(v, cfg.WrapAround); break;
+                        case "prune_empty":
+                            string lv = v.ToLowerInvariant();
+                            if (lv == "auto" || lv == "true" || lv == "false") cfg.PruneEmpty = lv;
+                            break;
+                        case "focus_restore": cfg.FocusRestore = ParseBool(v, cfg.FocusRestore); break;
+                        case "name_workspaces": cfg.NameWorkspaces = ParseBool(v, cfg.NameWorkspaces); break;
+                        case "max_workspaces":
+                            int m;
+                            if (int.TryParse(v, out m) && m >= 1 && m <= 9) cfg.MaxWorkspaces = m;
+                            break;
+                    }
+                }
+            }
+            catch { }
+            return cfg;
+        }
+
+        private static bool ParseBool(string s, bool fallback)
+        {
+            string l = s.ToLowerInvariant();
+            if (l == "1" || l == "true" || l == "yes" || l == "on") return true;
+            if (l == "0" || l == "false" || l == "no" || l == "off") return false;
+            return fallback;
+        }
+    }
+
+    internal sealed class VirtualDesktopController
+    {
+        private readonly uint _build;
+        private readonly bool _is24H2Plus;
+
+        private IServiceProvider10 _shell;
+        private object _vdMgrRaw;
+        private IApplicationViewCollection _appViewCollection;
+        private IVirtualDesktopPinnedApps _pinnedApps;
+        private IVirtualDesktopManager _publicVdMgr;
+
+        private readonly HashSet<Guid> _autoCreatedIds = new HashSet<Guid>();
+        private readonly Dictionary<Guid, IntPtr> _lastFocusedByDesktop = new Dictionary<Guid, IntPtr>();
+        private Guid _previousDesktopId = Guid.Empty;
+
+        public VirtualDesktopController()
+        {
+            _build = Native.GetWindowsBuildNumber();
+            _is24H2Plus = _build >= 26100;
+        }
+
+        private void EnsureConnected()
+        {
+            if (_shell != null && _vdMgrRaw != null) return;
+
+            Type shellType = Type.GetTypeFromCLSID(Guids.CLSID_ImmersiveShell);
+            _shell = (IServiceProvider10)Activator.CreateInstance(shellType);
+
+            Guid svcVd = Guids.CLSID_VirtualDesktopManagerInternal;
+            Guid iidVd = Guids.IID_IVirtualDesktopMgrInternal_Win11_23H2;
+            object mgr;
+            int hr = _shell.QueryService(ref svcVd, ref iidVd, out mgr);
+            if (hr != 0 || mgr == null)
+            {
+                Guid alt = Guids.IID_IVirtualDesktopMgrInternal_Win11_22H2_Alt;
+                hr = _shell.QueryService(ref svcVd, ref alt, out mgr);
+            }
+            if (hr != 0 || mgr == null)
+            {
+                Marshal.ThrowExceptionForHR(hr);
+            }
+            _vdMgrRaw = mgr;
+
+            Guid svcAv = Guids.CLSID_ApplicationViewCollection;
+            Guid iidAv = Guids.IID_IApplicationViewCollection;
+            object av;
+            if (_shell.QueryService(ref svcAv, ref iidAv, out av) == 0 && av != null)
+            {
+                _appViewCollection = (IApplicationViewCollection)av;
+            }
+
+            Guid svcPin = Guids.CLSID_VirtualDesktopPinnedApps;
+            Guid iidPin = Guids.IID_IVirtualDesktopPinnedApps;
+            object pin;
+            if (_shell.QueryService(ref svcPin, ref iidPin, out pin) == 0 && pin != null)
+            {
+                _pinnedApps = (IVirtualDesktopPinnedApps)pin;
+            }
+
+            try
+            {
+                Type pubType = Type.GetTypeFromCLSID(Guids.CLSID_VirtualDesktopManager);
+                _publicVdMgr = (IVirtualDesktopManager)Activator.CreateInstance(pubType);
+            }
+            catch { }
+        }
+
+        private void ResetConnection()
+        {
+            _shell = null;
+            _vdMgrRaw = null;
+            _appViewCollection = null;
+            _pinnedApps = null;
+            _publicVdMgr = null;
+        }
+
+        private IVirtualDesktopManagerInternal24H2 Mgr24
+        {
+            get { return (IVirtualDesktopManagerInternal24H2)_vdMgrRaw; }
+        }
+
+        private IVirtualDesktopManagerInternal23H2 Mgr23
+        {
+            get { return (IVirtualDesktopManagerInternal23H2)_vdMgrRaw; }
+        }
+
+        private int GetCountInternal()
+        {
+            return _is24H2Plus ? Mgr24.GetCount() : Mgr23.GetCount();
+        }
+
+        private IVirtualDesktop24H2 GetCurrentDesktopInternal()
+        {
+            return _is24H2Plus ? Mgr24.GetCurrentDesktop() : Mgr23.GetCurrentDesktop();
+        }
+
+        private void GetDesktopsInternal(out IObjectArray arr)
+        {
+            if (_is24H2Plus) Mgr24.GetDesktops(out arr);
+            else Mgr23.GetDesktops(out arr);
+        }
+
+        private void SwitchDesktopInternal(IVirtualDesktop24H2 desktop, bool animate)
+        {
+            if (_is24H2Plus)
+            {
+                if (animate) Mgr24.SwitchDesktopWithAnimation(desktop);
+                else Mgr24.SwitchDesktop(desktop);
+            }
+            else
+            {
+                if (animate) Mgr23.SwitchDesktopWithAnimation(desktop);
+                else Mgr23.SwitchDesktop(desktop);
+            }
+        }
+
+        private IVirtualDesktop24H2 CreateDesktopInternal()
+        {
+            return _is24H2Plus ? Mgr24.CreateDesktop() : Mgr23.CreateDesktop();
+        }
+
+        private void RemoveDesktopInternal(IVirtualDesktop24H2 desktop, IVirtualDesktop24H2 fallback)
+        {
+            if (_is24H2Plus) Mgr24.RemoveDesktop(desktop, fallback);
+            else Mgr23.RemoveDesktop(desktop, fallback);
+        }
+
+        private void MoveViewToDesktopInternal(IApplicationView view, IVirtualDesktop24H2 desktop)
+        {
+            if (_is24H2Plus) Mgr24.MoveViewToDesktop(view, desktop);
+            else Mgr23.MoveViewToDesktop(view, desktop);
+        }
+
+        private bool CanViewMoveInternal(IApplicationView view)
+        {
+            return _is24H2Plus ? Mgr24.CanViewMoveDesktops(view) : Mgr23.CanViewMoveDesktops(view);
+        }
+
+        private void SetDesktopNameInternal(IVirtualDesktop24H2 desktop, string name)
+        {
+            IntPtr hstr = IntPtr.Zero;
+            try
+            {
+                if (Native.WindowsCreateString(name, name.Length, out hstr) == 0 && hstr != IntPtr.Zero)
+                {
+                    if (_is24H2Plus) Mgr24.SetDesktopName(desktop, hstr);
+                    else Mgr23.SetDesktopName(desktop, hstr);
+                }
+            }
+            finally
+            {
+                if (hstr != IntPtr.Zero) Native.WindowsDeleteString(hstr);
+            }
+        }
+
+        private List<IVirtualDesktop24H2> GetDesktopList()
+        {
+            IObjectArray arr = null;
+            List<IVirtualDesktop24H2> list = new List<IVirtualDesktop24H2>();
+            try
+            {
+                GetDesktopsInternal(out arr);
+                if (arr == null) return list;
+
+                uint count;
+                arr.GetCount(out count);
+                Guid iid = Guids.IID_IVirtualDesktop_Win11_23H2;
+                for (uint i = 0; i < count; i++)
+                {
+                    object obj;
+                    if (arr.GetAt(i, ref iid, out obj) == 0 && obj != null)
+                    {
+                        list.Add((IVirtualDesktop24H2)obj);
+                    }
+                }
+                return list;
+            }
+            finally
+            {
+                if (arr != null) Marshal.ReleaseComObject(arr);
+            }
+        }
+
+        private int IndexOfDesktop(List<IVirtualDesktop24H2> list, Guid id)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].GetId() == id) return i;
+            }
+            return -1;
+        }
+
+        private List<IVirtualDesktop24H2> EnsureDesktopCount(int targetCount, bool nameWorkspaces, bool animate)
+        {
+            List<IVirtualDesktop24H2> list = GetDesktopList();
+            bool createdAny = false;
+            while (list.Count < targetCount)
+            {
+                IVirtualDesktop24H2 created = CreateDesktopInternal();
+                if (created == null) break;
+                createdAny = true;
+                Guid newId = created.GetId();
+                _autoCreatedIds.Add(newId);
+                if (nameWorkspaces)
+                {
+                    SetDesktopNameInternal(created, "Workspace " + (list.Count + 1));
+                }
+                list.Add(created);
+            }
+            if (createdAny && animate)
+            {
+                Thread.Sleep(30);
+            }
+            return list;
+        }
+
+        private void RecordCurrentFocus(Guid currentId)
+        {
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == IntPtr.Zero || IsShellOrIgnoredWindow(fg)) return;
+            if (_publicVdMgr != null)
+            {
+                Guid wDesk;
+                if (_publicVdMgr.GetWindowDesktopId(fg, out wDesk) == 0 && wDesk == currentId)
+                {
+                    _lastFocusedByDesktop[currentId] = fg;
+                }
+            }
+            else
+            {
+                _lastFocusedByDesktop[currentId] = fg;
+            }
+        }
+
+        private bool IsShellOrIgnoredWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return true;
+            IntPtr shell = Native.GetShellWindow();
+            if (hwnd == shell) return true;
+
+            StringBuilder sb = new StringBuilder(64);
+            Native.GetClassName(hwnd, sb, sb.Capacity);
+            string cls = sb.ToString();
+            if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
+                cls == "Progman" || cls == "WorkerW" || cls == "ForegroundStaging" ||
+                cls == "Windows.UI.Core.CoreWindow" || cls == "ApplicationManager_DesktopShellWindow")
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private bool IsTrackableAppWindow(IntPtr hwnd)
+        {
+            if (!Native.IsWindowVisible(hwnd)) return false;
+            if (IsShellOrIgnoredWindow(hwnd)) return false;
+
+            long exStyle = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+            if ((exStyle & Native.WS_EX_TOOLWINDOW) != 0 && (exStyle & Native.WS_EX_APPWINDOW) == 0)
+                return false;
+            if ((exStyle & Native.WS_EX_NOACTIVATE) != 0)
+                return false;
+
+            IntPtr owner = Native.GetWindow(hwnd, Native.GW_OWNER);
+            if (owner != IntPtr.Zero && (exStyle & Native.WS_EX_APPWINDOW) == 0)
+                return false;
+
+            Native.RECT r;
+            if (Native.GetWindowRect(hwnd, out r))
+            {
+                if ((r.Right - r.Left) <= 1 || (r.Bottom - r.Top) <= 1) return false;
+            }
+
+            if (Native.GetWindowTextLength(hwnd) == 0)
+            {
+                StringBuilder sb = new StringBuilder(64);
+                Native.GetClassName(hwnd, sb, sb.Capacity);
+                if (sb.ToString() != "ApplicationFrameWindow") return false;
+            }
+
+            if (_pinnedApps != null && _appViewCollection != null)
+            {
+                IApplicationView view;
+                if (_appViewCollection.GetViewForHwnd(hwnd, out view) == 0 && view != null)
+                {
+                    try
+                    {
+                        if (_pinnedApps.IsViewPinned(view)) return false;
+                    }
+                    catch { }
+                }
+            }
+
+            return true;
+        }
+
+        private bool IsUserWindowOnDesktop(IntPtr hwnd, Guid desktopId)
+        {
+            if (!IsTrackableAppWindow(hwnd)) return false;
+
+            if (_publicVdMgr != null)
+            {
+                Guid wDesk;
+                if (_publicVdMgr.GetWindowDesktopId(hwnd, out wDesk) == 0)
+                {
+                    return wDesk == desktopId;
+                }
+            }
+            return false;
+        }
+
+        private HashSet<Guid> GetOccupiedDesktopIds()
+        {
+            HashSet<Guid> occupied = new HashSet<Guid>();
+            Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                if (!IsTrackableAppWindow(hwnd)) return true;
+
+                if (_publicVdMgr != null)
+                {
+                    Guid dId;
+                    if (_publicVdMgr.GetWindowDesktopId(hwnd, out dId) == 0 && dId != Guid.Empty)
+                    {
+                        occupied.Add(dId);
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+            return occupied;
+        }
+
+        private void PruneTrailingEmpty(List<IVirtualDesktop24H2> list, Guid currentId, WorkspaceConfig cfg)
+        {
+            if (cfg.PruneEmpty == "false") return;
+            if (list.Count <= 1) return;
+
+            HashSet<Guid> occupied = GetOccupiedDesktopIds();
+            IVirtualDesktop24H2 currentDesktop = null;
+            int currentIdx = IndexOfDesktop(list, currentId);
+            if (currentIdx >= 0) currentDesktop = list[currentIdx];
+
+            for (int i = list.Count - 1; i >= 1; i--)
+            {
+                IVirtualDesktop24H2 d = list[i];
+                Guid id = d.GetId();
+                if (id == currentId) break;
+                if (occupied.Contains(id)) break;
+
+                if (cfg.PruneEmpty == "auto")
+                {
+                    if (!_autoCreatedIds.Contains(id)) break;
+                    string name = Native.HStringToString(d.GetName());
+                    if (!string.IsNullOrEmpty(name) && !name.StartsWith("Workspace ")) break;
+                }
+
+                if (currentDesktop != null)
+                {
+                    try
+                    {
+                        RemoveDesktopInternal(d, currentDesktop);
+                        _autoCreatedIds.Remove(id);
+                        _lastFocusedByDesktop.Remove(id);
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private void RestoreFocusOnDesktop(Guid targetId, IntPtr preferredHwnd)
+        {
+            IntPtr candidate = IntPtr.Zero;
+
+            if (preferredHwnd != IntPtr.Zero && IsUserWindowOnDesktop(preferredHwnd, targetId))
+            {
+                candidate = preferredHwnd;
+            }
+            else
+            {
+                IntPtr lastHwnd;
+                if (_lastFocusedByDesktop.TryGetValue(targetId, out lastHwnd) &&
+                    IsUserWindowOnDesktop(lastHwnd, targetId))
+                {
+                    candidate = lastHwnd;
+                }
+            }
+
+            if (candidate == IntPtr.Zero)
+            {
+                Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+                {
+                    if (IsUserWindowOnDesktop(hwnd, targetId))
+                    {
+                        candidate = hwnd;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+
+            if (candidate != IntPtr.Zero)
+            {
+                ForceForeground(candidate);
+            }
+            else
+            {
+                IntPtr fg = Native.GetForegroundWindow();
+                if (fg != IntPtr.Zero && !IsShellOrIgnoredWindow(fg))
+                {
+                    IntPtr shell = Native.GetShellWindow();
+                    if (shell != IntPtr.Zero) ForceForeground(shell);
+                }
+            }
+        }
+
+        private static void ForceForeground(IntPtr targetHwnd)
+        {
+            if (targetHwnd == IntPtr.Zero || !Native.IsWindow(targetHwnd)) return;
+
+            if (Native.IsIconic(targetHwnd))
+            {
+                Native.ShowWindow(targetHwnd, (int)Native.SW_RESTORE);
+            }
+
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == targetHwnd) return;
+
+            uint fgPid;
+            uint fgTid = fg != IntPtr.Zero ? Native.GetWindowThreadProcessId(fg, out fgPid) : 0;
+            uint curTid = Native.GetCurrentThreadId();
+            bool attached = false;
+
+            try
+            {
+                if (fgTid != 0 && fgTid != curTid)
+                {
+                    attached = Native.AttachThreadInput(curTid, fgTid, true);
+                }
+                Native.AllowSetForegroundWindow(Native.ASFW_ANY);
+                Native.BringWindowToTop(targetHwnd);
+                Native.SetForegroundWindow(targetHwnd);
+            }
+            finally
+            {
+                if (attached) Native.AttachThreadInput(curTid, fgTid, false);
+            }
+        }
+
+        public void ExecuteWithRetry(Action action)
+        {
+            try
+            {
+                EnsureConnected();
+                action();
+            }
+            catch (COMException)
+            {
+                ResetConnection();
+                EnsureConnected();
+                action();
+            }
+            catch (InvalidCastException)
+            {
+                ResetConnection();
+                EnsureConnected();
+                action();
+            }
+        }
+
+        private void CompleteSwitch(List<IVirtualDesktop24H2> list, Guid curId, IVirtualDesktop24H2 target, Guid targetId, IntPtr preferredHwnd, WorkspaceConfig cfg)
+        {
+            if (preferredHwnd == IntPtr.Zero)
+            {
+                RecordCurrentFocus(curId);
+            }
+            _previousDesktopId = curId;
+
+            SwitchDesktopInternal(target, cfg.Animate);
+            if (cfg.Animate)
+            {
+                Thread.Sleep(240);
+            }
+            else if (cfg.FocusRestore)
+            {
+                Thread.Sleep(15);
+            }
+
+            if (cfg.FocusRestore)
+            {
+                RestoreFocusOnDesktop(targetId, preferredHwnd);
+            }
+            PruneTrailingEmpty(list, targetId, cfg);
+        }
+
+        public void SwitchToWorkspace(int number1Based, WorkspaceConfig cfg)
+        {
+            if (number1Based < 1 || number1Based > cfg.MaxWorkspaces) return;
+
+            ExecuteWithRetry(delegate
+            {
+                IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
+                Guid curId = cur.GetId();
+                List<IVirtualDesktop24H2> list = EnsureDesktopCount(number1Based, cfg.NameWorkspaces, cfg.Animate);
+
+                int targetIdx = number1Based - 1;
+                if (targetIdx >= list.Count) return;
+
+                IVirtualDesktop24H2 target = list[targetIdx];
+                Guid targetId = target.GetId();
+
+                if (targetId == curId)
+                {
+                    if (cfg.AutoBackAndForth && _previousDesktopId != Guid.Empty && _previousDesktopId != curId)
+                    {
+                        int prevIdx = IndexOfDesktop(list, _previousDesktopId);
+                        if (prevIdx >= 0)
+                        {
+                            target = list[prevIdx];
+                            targetId = _previousDesktopId;
+                        }
+                        else return;
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+
+                CompleteSwitch(list, curId, target, targetId, IntPtr.Zero, cfg);
+            });
+        }
+
+        public void ToggleBackAndForth(WorkspaceConfig cfg)
+        {
+            if (_previousDesktopId == Guid.Empty) return;
+
+            ExecuteWithRetry(delegate
+            {
+                IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
+                Guid curId = cur.GetId();
+                if (_previousDesktopId == curId) return;
+
+                List<IVirtualDesktop24H2> list = GetDesktopList();
+                int idx = IndexOfDesktop(list, _previousDesktopId);
+                if (idx < 0) return;
+
+                IVirtualDesktop24H2 target = list[idx];
+                Guid targetId = _previousDesktopId;
+
+                CompleteSwitch(list, curId, target, targetId, IntPtr.Zero, cfg);
+            });
+        }
+
+        public void StepWorkspace(int delta, WorkspaceConfig cfg)
+        {
+            ExecuteWithRetry(delegate
+            {
+                IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
+                Guid curId = cur.GetId();
+                List<IVirtualDesktop24H2> list = GetDesktopList();
+                if (list.Count <= 1) return;
+
+                int curIdx = IndexOfDesktop(list, curId);
+                if (curIdx < 0) return;
+
+                int nextIdx = curIdx + delta;
+                if (nextIdx < 0)
+                {
+                    if (!cfg.WrapAround) return;
+                    nextIdx = list.Count - 1;
+                }
+                else if (nextIdx >= list.Count)
+                {
+                    if (!cfg.WrapAround) return;
+                    nextIdx = 0;
+                }
+
+                if (nextIdx == curIdx) return;
+
+                IVirtualDesktop24H2 target = list[nextIdx];
+                Guid targetId = target.GetId();
+
+                CompleteSwitch(list, curId, target, targetId, IntPtr.Zero, cfg);
+            });
+        }
+
+        public void MoveActiveWindowToWorkspace(int number1Based, bool follow, WorkspaceConfig cfg)
+        {
+            if (number1Based < 1 || number1Based > cfg.MaxWorkspaces) return;
+
+            IntPtr hwnd = Native.GetForegroundWindow();
+            if (hwnd == IntPtr.Zero || IsShellOrIgnoredWindow(hwnd)) return;
+
+            ExecuteWithRetry(delegate
+            {
+                if (_appViewCollection == null) return;
+
+                IApplicationView view;
+                int hr = _appViewCollection.GetViewForHwnd(hwnd, out view);
+                if (hr != 0 || view == null)
+                {
+                    // Try root owner if foreground was a child/owned popup
+                    IntPtr owner = Native.GetWindow(hwnd, Native.GW_OWNER);
+                    if (owner != IntPtr.Zero)
+                    {
+                        hr = _appViewCollection.GetViewForHwnd(owner, out view);
+                        if (hr == 0 && view != null) hwnd = owner;
+                    }
+                }
+                if (hr != 0 || view == null) return;
+
+                try
+                {
+                    if (!CanViewMoveInternal(view)) return;
+                }
+                catch { }
+
+                IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
+                Guid curId = cur.GetId();
+                List<IVirtualDesktop24H2> list = EnsureDesktopCount(number1Based, cfg.NameWorkspaces, cfg.Animate);
+
+                int targetIdx = number1Based - 1;
+                if (targetIdx >= list.Count) return;
+
+                IVirtualDesktop24H2 target = list[targetIdx];
+                Guid targetId = target.GetId();
+
+                if (targetId != curId)
+                {
+                    MoveViewToDesktopInternal(view, target);
+                    _lastFocusedByDesktop[targetId] = hwnd;
+                }
+
+                if (follow && targetId != curId)
+                {
+                    CompleteSwitch(list, curId, target, targetId, hwnd, cfg);
+                }
+                else if (!follow && cfg.FocusRestore)
+                {
+                    RestoreFocusOnDesktop(curId, IntPtr.Zero);
+                }
+            });
+        }
+
+        public void GetStatus(out int currentIndex1Based, out int totalCount, out string currentName)
+        {
+            int idxOut = 1;
+            int cntOut = 1;
+            string nameOut = "Desktop 1";
+            ExecuteWithRetry(delegate
+            {
+                IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
+                Guid curId = cur.GetId();
+                List<IVirtualDesktop24H2> list = GetDesktopList();
+                cntOut = list.Count;
+                int idx = IndexOfDesktop(list, curId);
+                idxOut = idx >= 0 ? idx + 1 : 1;
+                nameOut = Native.HStringToString(cur.GetName());
+                if (string.IsNullOrEmpty(nameOut)) nameOut = "Desktop " + idxOut;
+            });
+            currentIndex1Based = idxOut;
+            totalCount = cntOut;
+            currentName = nameOut;
+        }
+    }
+
+    internal static class DaemonApp
+    {
+        private const string MutexName = "Local\\KarioWorkspaceDaemon";
+        private const string StopEventName = "Local\\KarioWorkspaceStop";
+        private const string ReloadEventName = "Local\\KarioWorkspaceReload";
+
+        private const int ACT_SWITCH = 1;
+        private const int ACT_MOVE_FOLLOW = 2;
+        private const int ACT_MOVE_SILENT = 3;
+        private const int ACT_STEP = 4;
+        private const int ACT_BACK_FORTH = 5;
+
+        private static volatile WorkspaceConfig _cfg;
+        private static string _cfgPath;
+        private static VirtualDesktopController _controller;
+
+        private static uint _hookThreadId;
+        private static uint _workerThreadId;
+        private static IntPtr _kbdHook = IntPtr.Zero;
+        private static IntPtr _mouseHook = IntPtr.Zero;
+
+        // Hook thread state (only accessed on HookThread)
+        private static bool _lWinDown;
+        private static bool _rWinDown;
+        private static int _winDownTick;
+        private static bool _winUsedForWorkspace;
+        private static bool _lShiftDown;
+        private static bool _rShiftDown;
+        private static bool _lCtrlDown;
+        private static bool _rCtrlDown;
+        private static bool _lAltDown;
+        private static bool _rAltDown;
+        private static readonly bool[] _suppressedKeys = new bool[256];
+
+        private static Native.HookProc _kbdProcDelegate;
+        private static Native.HookProc _mouseProcDelegate;
+
+        private static EventWaitHandle CreateUserEvent(string name)
+        {
+            try
+            {
+                SecurityIdentifier userSid = WindowsIdentity.GetCurrent().User;
+                EventWaitHandleSecurity sec = new EventWaitHandleSecurity();
+                sec.AddAccessRule(new EventWaitHandleAccessRule(userSid, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+                bool dummy;
+                return new EventWaitHandle(false, EventResetMode.AutoReset, name, out dummy, sec);
+            }
+            catch
+            {
+                return new EventWaitHandle(false, EventResetMode.AutoReset, name);
+            }
+        }
+
+        public static int RunDaemon(string configPath)
+        {
+            bool createdNew;
+            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            {
+                if (!createdNew)
+                {
+                    return 0;
+                }
+
+                using (EventWaitHandle stopEvent = CreateUserEvent(StopEventName))
+                using (EventWaitHandle reloadEvent = CreateUserEvent(ReloadEventName))
+                {
+                    _cfgPath = string.IsNullOrEmpty(configPath) ? WorkspaceConfig.DefaultConfigPath() : configPath;
+                    _cfg = WorkspaceConfig.Load(_cfgPath);
+                    _controller = new VirtualDesktopController();
+
+                    _workerThreadId = Native.GetCurrentThreadId();
+                    Native.MSG qWorkerInit;
+                    Native.PeekMessage(out qWorkerInit, IntPtr.Zero, 0, 0, 0);
+
+                    ManualResetEvent hookReady = new ManualResetEvent(false);
+                    Thread hookThread = new Thread(delegate()
+                    {
+                        _hookThreadId = Native.GetCurrentThreadId();
+                        Native.MSG qInit;
+                        Native.PeekMessage(out qInit, IntPtr.Zero, 0, 0, 0);
+                        _kbdProcDelegate = KeyboardHookCallback;
+                        _mouseProcDelegate = MouseHookCallback;
+                        IntPtr hMod = Native.GetModuleHandle(null);
+                        _kbdHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _kbdProcDelegate, hMod, 0);
+                        hookReady.Set();
+
+                        Native.MSG hmsg;
+                        while (Native.GetMessage(out hmsg, IntPtr.Zero, 0, 0) > 0)
+                        {
+                            if (hmsg.message == Native.WM_APP_HOOK_MOUSE)
+                            {
+                                if (_mouseHook == IntPtr.Zero && _cfg.WheelScroll)
+                                {
+                                    _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProcDelegate, hMod, 0);
+                                }
+                            }
+                            else if (hmsg.message == Native.WM_APP_UNHOOK_MOUSE)
+                            {
+                                if (_mouseHook != IntPtr.Zero)
+                                {
+                                    Native.UnhookWindowsHookEx(_mouseHook);
+                                    _mouseHook = IntPtr.Zero;
+                                }
+                            }
+                            else
+                            {
+                                Native.TranslateMessage(ref hmsg);
+                                Native.DispatchMessage(ref hmsg);
+                            }
+                        }
+
+                        if (_mouseHook != IntPtr.Zero)
+                        {
+                            Native.UnhookWindowsHookEx(_mouseHook);
+                            _mouseHook = IntPtr.Zero;
+                        }
+                        if (_kbdHook != IntPtr.Zero)
+                        {
+                            Native.UnhookWindowsHookEx(_kbdHook);
+                            _kbdHook = IntPtr.Zero;
+                        }
+                    });
+                    hookThread.IsBackground = true;
+                    hookThread.Start();
+                    hookReady.WaitOne();
+
+                    if (_kbdHook == IntPtr.Zero)
+                    {
+                        return 2;
+                    }
+
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    Native.TrimWorkingSet();
+
+                    IntPtr[] waitHandles = new IntPtr[]
+                    {
+                        stopEvent.SafeWaitHandle.DangerousGetHandle(),
+                        reloadEvent.SafeWaitHandle.DangerousGetHandle()
+                    };
+
+                    bool running = true;
+                    while (running)
+                    {
+                        Native.MSG msg;
+                        while (Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, Native.PM_REMOVE))
+                        {
+                            if (msg.message == Native.WM_QUIT)
+                            {
+                                running = false;
+                                break;
+                            }
+                            if (msg.message == Native.WM_APP_ACTION)
+                            {
+                                HandleAction(msg.wParam.ToInt32(), msg.lParam.ToInt32());
+                                Native.TrimWorkingSet();
+                            }
+                            else
+                            {
+                                Native.TranslateMessage(ref msg);
+                                Native.DispatchMessage(ref msg);
+                            }
+                        }
+
+                        if (!running) break;
+
+                        uint waitRes = Native.MsgWaitForMultipleObjectsEx(
+                            (uint)waitHandles.Length,
+                            waitHandles,
+                            Native.INFINITE,
+                            Native.QS_ALLINPUT,
+                            Native.MWMO_INPUTAVAILABLE);
+
+                        if (waitRes == 0)
+                        {
+                            break;
+                        }
+                        else if (waitRes == 1)
+                        {
+                            _cfg = WorkspaceConfig.Load(_cfgPath);
+                            Native.TrimWorkingSet();
+                        }
+                    }
+
+                    if (_hookThreadId != 0)
+                    {
+                        Native.PostThreadMessage(_hookThreadId, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                        hookThread.Join(1000);
+                    }
+                    return 0;
+                }
+            }
+        }
+
+        public static bool IsDaemonRunning()
+        {
+            try
+            {
+                using (Mutex m = Mutex.OpenExisting(MutexName))
+                {
+                    return m != null;
+                }
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+
+        public static bool SignalStop()
+        {
+            try
+            {
+                using (EventWaitHandle ev = EventWaitHandle.OpenExisting(StopEventName))
+                {
+                    ev.Set();
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool SignalReload()
+        {
+            try
+            {
+                using (EventWaitHandle ev = EventWaitHandle.OpenExisting(ReloadEventName))
+                {
+                    ev.Set();
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void HandleAction(int action, int arg)
+        {
+            try
+            {
+                switch (action)
+                {
+                    case ACT_SWITCH:
+                        _controller.SwitchToWorkspace(arg, _cfg);
+                        break;
+                    case ACT_MOVE_FOLLOW:
+                        _controller.MoveActiveWindowToWorkspace(arg, true, _cfg);
+                        break;
+                    case ACT_MOVE_SILENT:
+                        _controller.MoveActiveWindowToWorkspace(arg, false, _cfg);
+                        break;
+                    case ACT_STEP:
+                        _controller.StepWorkspace(arg, _cfg);
+                        break;
+                    case ACT_BACK_FORTH:
+                        _controller.ToggleBackAndForth(_cfg);
+                        break;
+                }
+            }
+            catch { }
+        }
+
+        private static void SendMaskKey()
+        {
+            Native.INPUT[] inputs = new Native.INPUT[2];
+            inputs[0].type = Native.INPUT_KEYBOARD;
+            inputs[0].u.ki.wVk = Native.VK_MASK;
+            inputs[0].u.ki.dwFlags = 0;
+            inputs[0].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            inputs[1].type = Native.INPUT_KEYBOARD;
+            inputs[1].u.ki.wVk = Native.VK_MASK;
+            inputs[1].u.ki.dwFlags = Native.KEYEVENTF_KEYUP;
+            inputs[1].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            Native.SendInput(2, inputs, Marshal.SizeOf(typeof(Native.INPUT)));
+        }
+
+        private static void ReconcileModifiers()
+        {
+            int now = Environment.TickCount;
+            if ((_lWinDown || _rWinDown) && unchecked(now - _winDownTick) > 120)
+            {
+                if ((Native.GetAsyncKeyState(Native.VK_LWIN) & 0x8000) == 0) _lWinDown = false;
+                if ((Native.GetAsyncKeyState(Native.VK_RWIN) & 0x8000) == 0) _rWinDown = false;
+                if (!_lWinDown && !_rWinDown)
+                {
+                    _winUsedForWorkspace = false;
+                    if (_mouseHook != IntPtr.Zero)
+                    {
+                        Native.PostThreadMessage(_hookThreadId, Native.WM_APP_UNHOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
+                    }
+                }
+            }
+            if (_lShiftDown && (Native.GetAsyncKeyState(Native.VK_LSHIFT) & 0x8000) == 0) _lShiftDown = false;
+            if (_rShiftDown && (Native.GetAsyncKeyState(Native.VK_RSHIFT) & 0x8000) == 0) _rShiftDown = false;
+            if (_lCtrlDown && (Native.GetAsyncKeyState(Native.VK_LCONTROL) & 0x8000) == 0) _lCtrlDown = false;
+            if (_rCtrlDown && (Native.GetAsyncKeyState(Native.VK_RCONTROL) & 0x8000) == 0) _rCtrlDown = false;
+            if (_lAltDown && (Native.GetAsyncKeyState(Native.VK_LMENU) & 0x8000) == 0) _lAltDown = false;
+            if (_rAltDown && (Native.GetAsyncKeyState(Native.VK_RMENU) & 0x8000) == 0) _rAltDown = false;
+        }
+
+        private static IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0)
+            {
+                Native.KBDLLHOOKSTRUCT kb = (Native.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.KBDLLHOOKSTRUCT));
+
+                if (kb.dwExtraInfo == Native.MY_EXTRA_INFO)
+                {
+                    return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                }
+
+                int msg = wParam.ToInt32();
+                bool isDown = (msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN);
+                bool isUp = (msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP);
+                uint vk = kb.vkCode;
+
+                if (vk == Native.VK_LWIN)
+                {
+                    if (isDown)
+                    {
+                        if (!_lWinDown)
+                        {
+                            _lWinDown = true;
+                            _winDownTick = Environment.TickCount;
+                            _winUsedForWorkspace = false;
+                            if (_cfg.WheelScroll && _mouseHook == IntPtr.Zero)
+                            {
+                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_HOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                    }
+                    else if (isUp)
+                    {
+                        _lWinDown = false;
+                        if (!_rWinDown)
+                        {
+                            _winUsedForWorkspace = false;
+                            if (_mouseHook != IntPtr.Zero)
+                            {
+                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_UNHOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                    }
+                    return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                }
+                if (vk == Native.VK_RWIN)
+                {
+                    if (isDown)
+                    {
+                        if (!_rWinDown)
+                        {
+                            _rWinDown = true;
+                            _winDownTick = Environment.TickCount;
+                            _winUsedForWorkspace = false;
+                            if (_cfg.WheelScroll && _mouseHook == IntPtr.Zero)
+                            {
+                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_HOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                    }
+                    else if (isUp)
+                    {
+                        _rWinDown = false;
+                        if (!_lWinDown)
+                        {
+                            _winUsedForWorkspace = false;
+                            if (_mouseHook != IntPtr.Zero)
+                            {
+                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_UNHOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                    }
+                    return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                }
+
+                if (vk == Native.VK_LSHIFT) { _lShiftDown = isDown; return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam); }
+                if (vk == Native.VK_RSHIFT) { _rShiftDown = isDown; return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam); }
+                if (vk == Native.VK_LCONTROL) { _lCtrlDown = isDown; return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam); }
+                if (vk == Native.VK_RCONTROL) { _rCtrlDown = isDown; return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam); }
+                if (vk == Native.VK_LMENU) { _lAltDown = isDown; return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam); }
+                if (vk == Native.VK_RMENU) { _rAltDown = isDown; return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam); }
+
+                if (isUp && vk < 256 && _suppressedKeys[vk])
+                {
+                    _suppressedKeys[vk] = false;
+                    return new IntPtr(1);
+                }
+
+                if (isDown)
+                {
+                    ReconcileModifiers();
+                    bool winDown = _lWinDown || _rWinDown;
+                    if (winDown)
+                    {
+                        bool shiftDown = _lShiftDown || _rShiftDown || ((Native.GetAsyncKeyState(Native.VK_SHIFT) & 0x8000) != 0);
+                        bool ctrlDown = _lCtrlDown || _rCtrlDown || ((Native.GetAsyncKeyState(Native.VK_CONTROL) & 0x8000) != 0);
+                        bool altDown = _lAltDown || _rAltDown || ((kb.flags & Native.LLKHF_ALTDOWN) != 0);
+
+                        if (vk >= 0x31 && vk <= 0x39 && !ctrlDown)
+                        {
+                            int num = (int)(vk - 0x30);
+                            if (num <= _cfg.MaxWorkspaces)
+                            {
+                                if (!shiftDown && !altDown)
+                                {
+                                    if (!_suppressedKeys[vk])
+                                        TriggerWorkspaceAction(ACT_SWITCH, num, vk);
+                                    return new IntPtr(1);
+                                }
+                                if (shiftDown && !altDown)
+                                {
+                                    if (!_suppressedKeys[vk])
+                                        TriggerWorkspaceAction(_cfg.FollowOnMove ? ACT_MOVE_FOLLOW : ACT_MOVE_SILENT, num, vk);
+                                    return new IntPtr(1);
+                                }
+                                if (altDown && !shiftDown && _cfg.AltSilentMove)
+                                {
+                                    if (!_suppressedKeys[vk])
+                                        TriggerWorkspaceAction(ACT_MOVE_SILENT, num, vk);
+                                    return new IntPtr(1);
+                                }
+                            }
+                        }
+                        else if (_cfg.PageScroll && !ctrlDown && !altDown && !shiftDown && (vk == Native.VK_PRIOR || vk == Native.VK_NEXT))
+                        {
+                            int delta = (vk == Native.VK_PRIOR) ? -1 : 1;
+                            TriggerWorkspaceAction(ACT_STEP, delta, vk);
+                            return new IntPtr(1);
+                        }
+                        else if (_cfg.BacktickToggle && !ctrlDown && !altDown && !shiftDown && vk == Native.VK_OEM_3)
+                        {
+                            if (!_suppressedKeys[vk])
+                                TriggerWorkspaceAction(ACT_BACK_FORTH, 0, vk);
+                            return new IntPtr(1);
+                        }
+                    }
+                }
+            }
+            return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+        }
+
+        private static void TriggerWorkspaceAction(int action, int arg, uint vkToSuppress)
+        {
+            if (!_winUsedForWorkspace)
+            {
+                _winUsedForWorkspace = true;
+                SendMaskKey();
+            }
+            if (vkToSuppress > 0 && vkToSuppress < 256)
+            {
+                _suppressedKeys[vkToSuppress] = true;
+            }
+            Native.PostThreadMessage(_workerThreadId, Native.WM_APP_ACTION, new IntPtr(action), new IntPtr(arg));
+        }
+
+        private static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && wParam.ToInt32() == Native.WM_MOUSEWHEEL)
+            {
+                bool winDown = _lWinDown || _rWinDown;
+                if (winDown && _cfg.WheelScroll)
+                {
+                    Native.MSLLHOOKSTRUCT ms = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
+                    short wheelDelta = (short)((ms.mouseData >> 16) & 0xFFFF);
+                    if (wheelDelta != 0)
+                    {
+                        if (!_winUsedForWorkspace)
+                        {
+                            _winUsedForWorkspace = true;
+                            SendMaskKey();
+                        }
+                        int step = wheelDelta > 0 ? -1 : 1;
+                        Native.PostThreadMessage(_workerThreadId, Native.WM_APP_ACTION, new IntPtr(ACT_STEP), new IntPtr(step));
+                        return new IntPtr(1);
+                    }
+                }
+            }
+            return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            if (args.Length == 0)
+            {
+                return DaemonApp.RunDaemon(null);
+            }
+
+            string cmd = args[0].ToLowerInvariant();
+            if (cmd == "--daemon")
+            {
+                string cfgPath = args.Length > 1 ? args[1] : null;
+                return DaemonApp.RunDaemon(cfgPath);
+            }
+
+            if (cmd == "--stop")
+            {
+                if (!DaemonApp.SignalStop()) return 1;
+                for (int i = 0; i < 30; i++)
+                {
+                    if (!DaemonApp.IsDaemonRunning()) return 0;
+                    Thread.Sleep(50);
+                }
+                return 0;
+            }
+
+            if (cmd == "--reload")
+            {
+                return DaemonApp.SignalReload() ? 0 : 1;
+            }
+
+            if (cmd == "--status")
+            {
+                if (!Console.IsOutputRedirected) Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
+                bool running = DaemonApp.IsDaemonRunning();
+                try
+                {
+                    VirtualDesktopController ctl = new VirtualDesktopController();
+                    int cur, total;
+                    string name;
+                    ctl.GetStatus(out cur, out total, out name);
+                    Console.WriteLine(string.Format("running={0};current={1};total={2};name={3}", running, cur, total, name));
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine(string.Format("running={0};shell={1}", running, ex.Message));
+                }
+                return running ? 0 : 1;
+            }
+
+            if (cmd == "--switch" && args.Length > 1)
+            {
+                int n;
+                if (!int.TryParse(args[1], out n)) return 2;
+                WorkspaceConfig cfg = WorkspaceConfig.Load(WorkspaceConfig.DefaultConfigPath());
+                VirtualDesktopController ctl = new VirtualDesktopController();
+                ctl.SwitchToWorkspace(n, cfg);
+                return 0;
+            }
+
+            if (cmd == "--move" && args.Length > 1)
+            {
+                int n;
+                if (!int.TryParse(args[1], out n)) return 2;
+                WorkspaceConfig cfg = WorkspaceConfig.Load(WorkspaceConfig.DefaultConfigPath());
+                VirtualDesktopController ctl = new VirtualDesktopController();
+                ctl.MoveActiveWindowToWorkspace(n, cfg.FollowOnMove, cfg);
+                return 0;
+            }
+
+            return 2;
+        }
+    }
+}
