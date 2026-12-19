@@ -44,7 +44,7 @@ namespace WindowsTweaks.Launcher
         public const int VK_RCONTROL = 0xA3;
         public const int VK_LMENU = 0xA4;
         public const int VK_RMENU = 0xA5;
-        public const ushort VK_MASK = 0xFF;
+        public const ushort VK_MASK = 0xE8;
 
         public const uint INPUT_KEYBOARD = 1;
         public const uint KEYEVENTF_KEYUP = 0x0002;
@@ -1165,6 +1165,7 @@ namespace WindowsTweaks.Launcher
         public static bool IsDark { get; private set; }
         public static System.Windows.Media.Color AccentColor { get; private set; }
         public static System.Windows.Media.Color AccentTextColor { get; private set; }
+        private static Style _scrollBarStyle;
 
         public static void Refresh(ResourceDictionary res)
         {
@@ -1192,6 +1193,9 @@ namespace WindowsTweaks.Launcher
                 res["TextMuted"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 148, 148));
                 res["DividerBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(75, 255, 255, 255));
                 res["SuccessBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(108, 203, 95));
+                res["ScrollbarThumbBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(105, 255, 255, 255));
+                res["ScrollbarThumbHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(165, 255, 255, 255));
+                res["ScrollbarTrackHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(20, 255, 255, 255));
             }
             else
             {
@@ -1212,11 +1216,107 @@ namespace WindowsTweaks.Launcher
                 res["TextMuted"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(122, 122, 122));
                 res["DividerBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(36, 0, 0, 0));
                 res["SuccessBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(15, 123, 15));
+                res["ScrollbarThumbBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(95, 0, 0, 0));
+                res["ScrollbarThumbHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(155, 0, 0, 0));
+                res["ScrollbarTrackHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(16, 0, 0, 0));
             }
 
             res["AccentBrush"] = new SolidColorBrush(AccentColor);
             res["AccentHoverBrush"] = new SolidColorBrush(Blend(AccentColor, IsDark ? Colors.Black : Colors.White, 0.14));
             res["AccentTextBrush"] = new SolidColorBrush(AccentTextColor);
+            if (_scrollBarStyle == null) _scrollBarStyle = CreateFluentScrollBarStyle();
+            res[typeof(System.Windows.Controls.Primitives.ScrollBar)] = _scrollBarStyle;
+        }
+
+        private static Style CreateFluentScrollBarStyle()
+        {
+            string repeatTpl = "<RepeatButton.Template><ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'/></ControlTemplate></RepeatButton.Template>";
+            string xaml =
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>" +
+                "  <Setter Property='SnapsToDevicePixels' Value='True'/>" +
+                "  <Setter Property='OverridesDefaultStyle' Value='True'/>" +
+                "  <Setter Property='Background' Value='Transparent'/>" +
+                "  <Style.Triggers>" +
+                "    <Trigger Property='Orientation' Value='Vertical'>" +
+                "      <Setter Property='Width' Value='10'/>" +
+                "      <Setter Property='MinWidth' Value='10'/>" +
+                "      <Setter Property='Height' Value='Auto'/>" +
+                "      <Setter Property='Margin' Value='0,2,2,2'/>" +
+                "      <Setter Property='Template'>" +
+                "        <Setter.Value>" +
+                "          <ControlTemplate TargetType='ScrollBar'>" +
+                "            <Border x:Name='Bg' CornerRadius='5' Background='Transparent'>" +
+                "              <Track x:Name='PART_Track' IsDirectionReversed='True' Focusable='False'>" +
+                "                <Track.DecreaseRepeatButton><RepeatButton Command='ScrollBar.PageUpCommand' Focusable='False' IsTabStop='False'>" + repeatTpl + "</RepeatButton></Track.DecreaseRepeatButton>" +
+                "                <Track.Thumb>" +
+                "                  <Thumb x:Name='Thumb'>" +
+                "                    <Thumb.Template><ControlTemplate TargetType='Thumb'>" +
+                "                      <Border x:Name='Pill' CornerRadius='2' Margin='3,4' MinHeight='24' Background='{DynamicResource ScrollbarThumbBg}'/>" +
+                "                      <ControlTemplate.Triggers>" +
+                "                        <DataTrigger Binding='{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ScrollBar}}' Value='True'>" +
+                "                          <Setter TargetName='Pill' Property='Margin' Value='2,4'/>" +
+                "                          <Setter TargetName='Pill' Property='CornerRadius' Value='3'/>" +
+                "                          <Setter TargetName='Pill' Property='Background' Value='{DynamicResource ScrollbarThumbHoverBg}'/>" +
+                "                        </DataTrigger>" +
+                "                        <Trigger Property='IsDragging' Value='True'>" +
+                "                          <Setter TargetName='Pill' Property='Margin' Value='2,4'/>" +
+                "                          <Setter TargetName='Pill' Property='CornerRadius' Value='3'/>" +
+                "                          <Setter TargetName='Pill' Property='Background' Value='{DynamicResource ScrollbarThumbHoverBg}'/>" +
+                "                        </Trigger>" +
+                "                      </ControlTemplate.Triggers>" +
+                "                    </ControlTemplate></Thumb.Template>" +
+                "                  </Thumb>" +
+                "                </Track.Thumb>" +
+                "                <Track.IncreaseRepeatButton><RepeatButton Command='ScrollBar.PageDownCommand' Focusable='False' IsTabStop='False'>" + repeatTpl + "</RepeatButton></Track.IncreaseRepeatButton>" +
+                "              </Track>" +
+                "            </Border>" +
+                "            <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bg' Property='Background' Value='{DynamicResource ScrollbarTrackHoverBg}'/></Trigger></ControlTemplate.Triggers>" +
+                "          </ControlTemplate>" +
+                "        </Setter.Value>" +
+                "      </Setter>" +
+                "    </Trigger>" +
+                "    <Trigger Property='Orientation' Value='Horizontal'>" +
+                "      <Setter Property='Height' Value='10'/>" +
+                "      <Setter Property='MinHeight' Value='10'/>" +
+                "      <Setter Property='Width' Value='Auto'/>" +
+                "      <Setter Property='Margin' Value='2,0,2,2'/>" +
+                "      <Setter Property='Template'>" +
+                "        <Setter.Value>" +
+                "          <ControlTemplate TargetType='ScrollBar'>" +
+                "            <Border x:Name='Bg' CornerRadius='5' Background='Transparent'>" +
+                "              <Track x:Name='PART_Track' IsDirectionReversed='False' Focusable='False'>" +
+                "                <Track.DecreaseRepeatButton><RepeatButton Command='ScrollBar.PageLeftCommand' Focusable='False' IsTabStop='False'>" + repeatTpl + "</RepeatButton></Track.DecreaseRepeatButton>" +
+                "                <Track.Thumb>" +
+                "                  <Thumb x:Name='Thumb'>" +
+                "                    <Thumb.Template><ControlTemplate TargetType='Thumb'>" +
+                "                      <Border x:Name='Pill' CornerRadius='2' Margin='4,3' MinWidth='24' Background='{DynamicResource ScrollbarThumbBg}'/>" +
+                "                      <ControlTemplate.Triggers>" +
+                "                        <DataTrigger Binding='{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ScrollBar}}' Value='True'>" +
+                "                          <Setter TargetName='Pill' Property='Margin' Value='4,2'/>" +
+                "                          <Setter TargetName='Pill' Property='CornerRadius' Value='3'/>" +
+                "                          <Setter TargetName='Pill' Property='Background' Value='{DynamicResource ScrollbarThumbHoverBg}'/>" +
+                "                        </DataTrigger>" +
+                "                        <Trigger Property='IsDragging' Value='True'>" +
+                "                          <Setter TargetName='Pill' Property='Margin' Value='4,2'/>" +
+                "                          <Setter TargetName='Pill' Property='CornerRadius' Value='3'/>" +
+                "                          <Setter TargetName='Pill' Property='Background' Value='{DynamicResource ScrollbarThumbHoverBg}'/>" +
+                "                        </Trigger>" +
+                "                      </ControlTemplate.Triggers>" +
+                "                    </ControlTemplate></Thumb.Template>" +
+                "                  </Thumb>" +
+                "                </Track.Thumb>" +
+                "                <Track.IncreaseRepeatButton><RepeatButton Command='ScrollBar.PageRightCommand' Focusable='False' IsTabStop='False'>" + repeatTpl + "</RepeatButton></Track.IncreaseRepeatButton>" +
+                "              </Track>" +
+                "            </Border>" +
+                "            <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bg' Property='Background' Value='{DynamicResource ScrollbarTrackHoverBg}'/></Trigger></ControlTemplate.Triggers>" +
+                "          </ControlTemplate>" +
+                "        </Setter.Value>" +
+                "      </Setter>" +
+                "    </Trigger>" +
+                "  </Style.Triggers>" +
+                "</Style>";
+            return (Style)XamlReader.Parse(xaml);
         }
 
         public static void ApplyBackdrop(Window w, Panel fallbackPanel, bool acrylic)
@@ -1787,7 +1887,11 @@ namespace WindowsTweaks.Launcher
         {
             if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color)
             {
-                Dispatcher.BeginInvoke(new Action(delegate { WinTheme.ApplyBackdrop(this, _rootGrid, false); }));
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    WinTheme.Refresh(Application.Current.Resources);
+                    WinTheme.ApplyBackdrop(this, _rootGrid, false);
+                }));
             }
         }
 
@@ -1798,7 +1902,7 @@ namespace WindowsTweaks.Launcher
             _rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             ScrollViewer sc = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            StackPanel stack = new StackPanel();
+            StackPanel stack = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
             sc.Content = stack;
             Grid.SetRow(sc, 0);
             _rootGrid.Children.Add(sc);

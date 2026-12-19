@@ -3,6 +3,12 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.2.0 — Start Menu Scroll Fix & Compact Pill Scrollbars
+
+### Fixed
+- **Prevented Start Menu popup after `Super (Win) + MouseWheel`**: Updated `workspace` (`workspace.cs`) to hook wheel events synchronously on `Win` key-down, emit non-modifier mask key `0xE8`, and mask hardware `Win` key-up via `SendMaskAndWinUp` when `Win` was used for desktop switching or scrolling (`launcher` and `shortcuts` aligned on `0xE8`).
+- **Replaced classic white scrollbar track in Settings GUIs**: Added a compact Windows 11 floating pill `ScrollBar` template (`10px` lane, `4px` rounded pill expanding to `6px` on hover/drag, transparent track) across `shortcuts-ui.exe`, `LauncherSettingsWindow`, and `CosmicLauncherWindow`, bound dynamically to Windows Light/Dark system theme (`AppsUseLightTheme`) and updating live on `UserPreferenceChanged`.
+
 ## v1.1.0 — COSMIC Launcher, Persistent Notes & UI Polish
 
 ### Added

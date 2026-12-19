@@ -40,7 +40,7 @@ namespace WindowsTweaks.Shortcuts
         public const int VK_RCONTROL = 0xA3;
         public const int VK_LMENU = 0xA4;
         public const int VK_RMENU = 0xA5;
-        public const ushort VK_MASK = 0xFF;
+        public const ushort VK_MASK = 0xE8;
 
         public const uint LLKHF_ALTDOWN = 0x20;
         public const uint INPUT_KEYBOARD = 1;

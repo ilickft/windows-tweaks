@@ -45,7 +45,7 @@ namespace WorkspaceManager
         public const int VK_LMENU = 0xA4;
         public const int VK_RMENU = 0xA5;
         public const int VK_OEM_3 = 0xC0; // Backtick / Tilde
-        public const ushort VK_MASK = 0xFF;
+        public const ushort VK_MASK = 0xE8; // Non-modifier mask key recognized by Win11 Start cancellation
 
         public const uint LLKHF_EXTENDED = 0x01;
         public const uint LLKHF_INJECTED = 0x10;
@@ -1481,6 +1481,23 @@ namespace WorkspaceManager
             catch { }
         }
 
+        private static void HookMouseInline()
+        {
+            if (_mouseHook == IntPtr.Zero && _cfg.WheelScroll)
+            {
+                _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProcDelegate, Native.GetModuleHandle(null), 0);
+            }
+        }
+
+        private static void UnhookMouseInline()
+        {
+            if (_mouseHook != IntPtr.Zero)
+            {
+                Native.UnhookWindowsHookEx(_mouseHook);
+                _mouseHook = IntPtr.Zero;
+            }
+        }
+
         private static void SendMaskKey()
         {
             Native.INPUT[] inputs = new Native.INPUT[2];
@@ -1495,6 +1512,27 @@ namespace WorkspaceManager
             inputs[1].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
 
             Native.SendInput(2, inputs, Marshal.SizeOf(typeof(Native.INPUT)));
+        }
+
+        private static void SendMaskAndWinUp(ushort winVk)
+        {
+            Native.INPUT[] inputs = new Native.INPUT[3];
+            inputs[0].type = Native.INPUT_KEYBOARD;
+            inputs[0].u.ki.wVk = Native.VK_MASK;
+            inputs[0].u.ki.dwFlags = 0;
+            inputs[0].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            inputs[1].type = Native.INPUT_KEYBOARD;
+            inputs[1].u.ki.wVk = Native.VK_MASK;
+            inputs[1].u.ki.dwFlags = Native.KEYEVENTF_KEYUP;
+            inputs[1].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            inputs[2].type = Native.INPUT_KEYBOARD;
+            inputs[2].u.ki.wVk = winVk;
+            inputs[2].u.ki.dwFlags = Native.KEYEVENTF_KEYUP;
+            inputs[2].u.ki.dwExtraInfo = Native.MY_EXTRA_INFO;
+
+            Native.SendInput(3, inputs, Marshal.SizeOf(typeof(Native.INPUT)));
         }
 
         private static void ReconcileModifiers()
@@ -1537,59 +1575,34 @@ namespace WorkspaceManager
                 bool isUp = (msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP);
                 uint vk = kb.vkCode;
 
-                if (vk == Native.VK_LWIN)
+                if (vk == Native.VK_LWIN || vk == Native.VK_RWIN)
                 {
                     if (isDown)
                     {
-                        if (!_lWinDown)
+                        bool alreadyDown = (vk == Native.VK_LWIN) ? _lWinDown : _rWinDown;
+                        if (!alreadyDown)
                         {
-                            _lWinDown = true;
+                            if (vk == Native.VK_LWIN) _lWinDown = true;
+                            else _rWinDown = true;
                             _winDownTick = Environment.TickCount;
                             _winUsedForWorkspace = false;
-                            if (_cfg.WheelScroll && _mouseHook == IntPtr.Zero)
-                            {
-                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_HOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
-                            }
+                            HookMouseInline();
                         }
                     }
                     else if (isUp)
                     {
-                        _lWinDown = false;
-                        if (!_rWinDown)
+                        bool wasUsed = _winUsedForWorkspace;
+                        if (vk == Native.VK_LWIN) _lWinDown = false;
+                        else _rWinDown = false;
+                        if (!_lWinDown && !_rWinDown)
                         {
                             _winUsedForWorkspace = false;
-                            if (_mouseHook != IntPtr.Zero)
+                            UnhookMouseInline();
+                            if (wasUsed)
                             {
-                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_UNHOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
-                            }
-                        }
-                    }
-                    return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
-                }
-                if (vk == Native.VK_RWIN)
-                {
-                    if (isDown)
-                    {
-                        if (!_rWinDown)
-                        {
-                            _rWinDown = true;
-                            _winDownTick = Environment.TickCount;
-                            _winUsedForWorkspace = false;
-                            if (_cfg.WheelScroll && _mouseHook == IntPtr.Zero)
-                            {
-                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_HOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
-                            }
-                        }
-                    }
-                    else if (isUp)
-                    {
-                        _rWinDown = false;
-                        if (!_lWinDown)
-                        {
-                            _winUsedForWorkspace = false;
-                            if (_mouseHook != IntPtr.Zero)
-                            {
-                                Native.PostThreadMessage(_hookThreadId, Native.WM_APP_UNHOOK_MOUSE, IntPtr.Zero, IntPtr.Zero);
+                                // Mask hardware Win-up so Start Menu never opens after Win+Scroll or Win+1..9
+                                SendMaskAndWinUp((ushort)vk);
+                                return new IntPtr(1);
                             }
                         }
                     }
@@ -1680,7 +1693,9 @@ namespace WorkspaceManager
         {
             if (nCode >= 0 && wParam.ToInt32() == Native.WM_MOUSEWHEEL)
             {
-                bool winDown = _lWinDown || _rWinDown;
+                bool winDown = _lWinDown || _rWinDown ||
+                    ((Native.GetAsyncKeyState(Native.VK_LWIN) & 0x8000) != 0) ||
+                    ((Native.GetAsyncKeyState(Native.VK_RWIN) & 0x8000) != 0);
                 if (winDown && _cfg.WheelScroll)
                 {
                     Native.MSLLHOOKSTRUCT ms = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
