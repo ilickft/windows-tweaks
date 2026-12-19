@@ -2003,6 +2003,7 @@ namespace WindowsTweaks.Launcher
             Title = "Windows Tweaks - COSMIC Launcher";
             ShowInTaskbar = false;
             Topmost = true;
+            WindowStartupLocation = WindowStartupLocation.Manual;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.WidthAndHeight;
@@ -2251,8 +2252,10 @@ namespace WindowsTweaks.Launcher
             _selectedIndex = 0;
             RefreshResults();
 
-            PositionOnActiveMonitor();
+            PositionOnActiveMonitor(false);
             Show();
+            UpdateLayout();
+            PositionOnActiveMonitor(true);
             Activate();
             Native.SetForegroundWindow(new WindowInteropHelper(this).Handle);
             _searchBox.Focus();
@@ -2300,7 +2303,7 @@ namespace WindowsTweaks.Launcher
             Close();
         }
 
-        private void PositionOnActiveMonitor()
+        private void PositionOnActiveMonitor(bool preferActual)
         {
             Native.POINT pt;
             Native.GetCursorPos(out pt);
@@ -2309,7 +2312,6 @@ namespace WindowsTweaks.Launcher
             mi.cbSize = (uint)Marshal.SizeOf(typeof(Native.MONITORINFO));
             if (!Native.GetMonitorInfo(mon, ref mi)) return;
 
-            UpdateLayout();
             PresentationSource src = PresentationSource.FromVisual(this);
             double dpiX = 1.0, dpiY = 1.0;
             if (src != null && src.CompositionTarget != null)
@@ -2323,18 +2325,25 @@ namespace WindowsTweaks.Launcher
             double workW = (mi.rcWork.Right - mi.rcWork.Left) / dpiX;
             double workH = (mi.rcWork.Bottom - mi.rcWork.Top) / dpiY;
 
-            double w = ActualWidth > 0 ? ActualWidth : 680;
-            double h = ActualHeight > 0 ? ActualHeight : 320;
+            double w = preferActual && ActualWidth > 0 ? ActualWidth : 0;
+            double h = preferActual && ActualHeight > 0 ? ActualHeight : 0;
+            if ((w <= 0 || h <= 0) && _outerGrid != null)
+            {
+                _outerGrid.InvalidateMeasure();
+                _outerGrid.Measure(new System.Windows.Size(Math.Max(300, workW), Math.Max(200, workH)));
+                if (w <= 0 && _outerGrid.DesiredSize.Width > 0) w = _outerGrid.DesiredSize.Width;
+                if (h <= 0 && _outerGrid.DesiredSize.Height > 0) h = _outerGrid.DesiredSize.Height;
+            }
+            if (w <= 0) w = ActualWidth > 0 ? ActualWidth : 680;
+            if (h <= 0) h = ActualHeight > 0 ? ActualHeight : 320;
 
-            Left = workLeft + Math.Max(0, (workW - w) / 2.0);
-            if (_cfg.Position == "Center")
-            {
-                Top = workTop + Math.Max(20, (workH - h) / 2.0);
-            }
-            else
-            {
-                Top = workTop + Math.Max(24, workH * 0.14);
-            }
+            double targetLeft = workLeft + Math.Max(0, (workW - w) / 2.0);
+            double targetTop = _cfg.Position == "Center"
+                ? workTop + Math.Max(20, (workH - h) / 2.0)
+                : workTop + Math.Max(24, workH * 0.14);
+
+            if (double.IsNaN(Left) || Math.Abs(Left - targetLeft) > 0.5) Left = targetLeft;
+            if (double.IsNaN(Top) || Math.Abs(Top - targetTop) > 0.5) Top = targetTop;
         }
 
         private void RefreshResults()
