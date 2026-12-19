@@ -1236,12 +1236,22 @@ namespace WindowsTweaks.Launcher
             {
                 w.Background = System.Windows.Media.Brushes.Transparent;
                 if (fallbackPanel != null) fallbackPanel.Background = System.Windows.Media.Brushes.Transparent;
+                HwndSource hs = HwndSource.FromHwnd(hwnd);
+                if (hs != null && hs.CompositionTarget != null)
+                {
+                    hs.CompositionTarget.BackgroundColor = Colors.Transparent;
+                }
             }
             else
             {
                 System.Windows.Media.Brush fb = (System.Windows.Media.Brush)Application.Current.Resources["WindowFallbackBg"];
                 w.Background = fb;
                 if (fallbackPanel != null) fallbackPanel.Background = fb;
+                HwndSource hs = HwndSource.FromHwnd(hwnd);
+                if (hs != null && hs.CompositionTarget != null)
+                {
+                    hs.CompositionTarget.BackgroundColor = IsDark ? System.Windows.Media.Color.FromRgb(32, 32, 32) : System.Windows.Media.Color.FromRgb(243, 243, 243);
+                }
             }
         }
 
