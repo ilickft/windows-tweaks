@@ -1,4 +1,7 @@
 apps/*.exe
+bin/*.exe
 *.exe
 logs/
 temp/
+tweaks/*/bin/
+tweaks/shortcuts/config/

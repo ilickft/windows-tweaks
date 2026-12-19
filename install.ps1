@@ -1,26 +1,30 @@
 <#
 .SYNOPSIS
-    Installer for windows-tweaks (Linux-style virtual workspaces for Windows 11).
+    Unified installer for windows-tweaks (workspace + shortcuts).
 .DESCRIPTION
-    Supports both one-line remote execution (irm ... | iex) and local cloned installation.
-    Compiles workspace.exe natively with the built-in .NET Framework csc.exe compiler,
-    adds the `workspace` CLI command to user PATH, configures optional Windows logon startup,
-    and starts the background daemon.
+    Supports both one-line remote execution (irm ... | iex) and local cloned execution.
+    Installs selected tweaks into %LOCALAPPDATA%\windows-tweaks (or -Dir), compiles
+    lightweight native binaries with built-in csc.exe, adds CLI commands to user PATH,
+    registers optional logon startup, and launches the tweaks.
 .EXAMPLE
     irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/install.ps1 | iex
 .EXAMPLE
-    .\install.ps1 -Elevated
+    .\install.ps1 -Tweak shortcuts
 .EXAMPLE
-    .\install.ps1 -Dir "$HOME\tools\windows-tweaks" -NoStartup
+    .\install.ps1 -Tweak workspace -Elevated
 .EXAMPLE
     .\install.ps1 -Uninstall
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet('all', 'workspace', 'shortcuts')]
+    [string]$Tweak = 'all',
+
     [string]$Dir = '',
     [switch]$Elevated,
     [switch]$NoStartup,
     [switch]$ForceConfig,
+    [switch]$OpenGui,
     [switch]$Uninstall
 )
 
@@ -37,11 +41,13 @@ if ($null -ne $MyInvocation -and $null -ne $MyInvocation.MyCommand -and $MyInvoc
 
 function Invoke-WindowsTweaksInstall {
     param(
+        [string]$SelectedTweak,
         [string]$InstallDir,
         [string]$LocalSourceDir,
         [switch]$UseElevated,
         [switch]$SkipStartup,
         [switch]$OverwriteConfig,
+        [switch]$LaunchGui,
         [switch]$DoUninstall
     )
 
@@ -54,20 +60,18 @@ function Invoke-WindowsTweaksInstall {
     }
 
     $repoRawBase = 'https://raw.githubusercontent.com/ilickft/windows-tweaks/main'
-    $scriptsDir = Join-Path $InstallDir 'scripts'
-    $configDir  = Join-Path $InstallDir 'config'
-    $appsDir    = Join-Path $InstallDir 'apps'
-    $binDir     = Join-Path $InstallDir 'bin'
-    $wsScript   = Join-Path $scriptsDir 'workspace.ps1'
-    $wsSource   = Join-Path $scriptsDir 'workspace.cs'
-    $wsConfig   = Join-Path $configDir  'workspace.ini'
-    $wsCmd      = Join-Path $binDir     'workspace.cmd'
+    $scriptsDir  = Join-Path $InstallDir 'scripts'
+    $configDir   = Join-Path $InstallDir 'config'
+    $appsDir     = Join-Path $InstallDir 'apps'
+    $binDir      = Join-Path $InstallDir 'bin'
 
-    # Detect local repo directory if invoked from a cloned repo
+    $wsScript = Join-Path $scriptsDir 'workspace.ps1'
+    $scScript = Join-Path $scriptsDir 'shortcuts.ps1'
+
     $localRoot = $null
     if (-not [string]::IsNullOrEmpty($LocalSourceDir)) {
-        if ((Test-Path -LiteralPath (Join-Path $LocalSourceDir 'scripts\workspace.cs')) -and
-            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'scripts\workspace.ps1'))) {
+        if ((Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\workspace\workspace.cs')) -or
+            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\shortcuts\shortcuts-daemon.cs'))) {
             $localRoot = $LocalSourceDir
         }
     }
@@ -118,37 +122,8 @@ function Invoke-WindowsTweaksInstall {
         }
     }
 
-    if ($DoUninstall) {
-        Write-Host "Uninstalling windows-tweaks from $InstallDir..." -ForegroundColor Yellow
-        if (Test-Path -LiteralPath $wsScript) {
-            try { & $wsScript uninstall } catch { }
-        }
-        Remove-FromUserPath -TargetBin $binDir
-        if (Test-Path -LiteralPath $InstallDir) {
-            Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        Write-Host "Uninstalled windows-tweaks." -ForegroundColor Green
-        return
-    }
-
-    Write-Host "Installing windows-tweaks into $InstallDir..." -ForegroundColor Cyan
-
-    # Stop any running instance at target before overwriting files
-    if (Test-Path -LiteralPath $wsScript) {
-        try { & $wsScript stop | Out-Null } catch { }
-    }
-
-    foreach ($d in @($InstallDir, $scriptsDir, $configDir, $appsDir, $binDir)) {
-        if (-not (Test-Path -LiteralPath $d)) {
-            New-Item -ItemType Directory -Path $d -Force | Out-Null
-        }
-    }
-
     function Install-PayloadFile {
-        param(
-            [string]$RelPath,
-            [string]$Destination
-        )
+        param([string]$RelPath, [string]$Destination)
         if ($null -ne $localRoot) {
             $src = [System.IO.Path]::GetFullPath((Join-Path $localRoot $RelPath))
             $dst = [System.IO.Path]::GetFullPath($Destination)
@@ -162,46 +137,97 @@ function Invoke-WindowsTweaksInstall {
         Unblock-File -LiteralPath $Destination -ErrorAction SilentlyContinue
     }
 
-    Write-Host "[1/4] Fetching workspace source and launcher..." -ForegroundColor Yellow
-    Install-PayloadFile -RelPath 'scripts\workspace.cs' -Destination $wsSource
-    Install-PayloadFile -RelPath 'scripts\workspace.ps1' -Destination $wsScript
+    $installWs = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'workspace')
+    $installSc = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'shortcuts')
 
-    if ($OverwriteConfig -or (-not (Test-Path -LiteralPath $wsConfig))) {
-        Install-PayloadFile -RelPath 'config\workspace.ini' -Destination $wsConfig
-    } else {
-        Write-Host "      Preserving existing config: $wsConfig" -ForegroundColor DarkGray
+    if ($DoUninstall) {
+        Write-Host "Uninstalling windows-tweaks ($SelectedTweak) from $InstallDir..." -ForegroundColor Yellow
+        if ($installWs -and (Test-Path -LiteralPath $wsScript)) {
+            try { & $wsScript uninstall } catch { }
+        }
+        if ($installSc -and (Test-Path -LiteralPath $scScript)) {
+            try { & $scScript uninstall } catch { }
+        }
+        if ($SelectedTweak -eq 'all') {
+            Remove-FromUserPath -TargetBin $binDir
+            if (Test-Path -LiteralPath $InstallDir) {
+                Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Write-Host "Uninstalled windows-tweaks ($SelectedTweak)." -ForegroundColor Green
+        return
     }
 
-    Write-Host "[2/4] Creating 'workspace' CLI shim and updating user PATH..." -ForegroundColor Yellow
-    $cmdContent = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\workspace.ps1`" %*`r`n"
-    Set-Content -LiteralPath $wsCmd -Value $cmdContent -Encoding Ascii
+    Write-Host "Installing windows-tweaks ($SelectedTweak) into $InstallDir..." -ForegroundColor Cyan
+
+    foreach ($d in @($InstallDir, $scriptsDir, $configDir, $appsDir, $binDir)) {
+        if (-not (Test-Path -LiteralPath $d)) {
+            New-Item -ItemType Directory -Path $d -Force | Out-Null
+        }
+    }
+
+    if ($installWs) {
+        if (Test-Path -LiteralPath $wsScript) {
+            try { & $wsScript stop | Out-Null } catch { }
+        }
+        Write-Host "[workspace] Fetching files & compiling..." -ForegroundColor Yellow
+        Install-PayloadFile -RelPath 'tweaks\workspace\workspace.cs' -Destination (Join-Path $scriptsDir 'workspace.cs')
+        Install-PayloadFile -RelPath 'tweaks\workspace\workspace.ps1' -Destination $wsScript
+        $wsCfg = Join-Path $configDir 'workspace.ini'
+        if ($OverwriteConfig -or (-not (Test-Path -LiteralPath $wsCfg))) {
+            Install-PayloadFile -RelPath 'tweaks\workspace\workspace.ini' -Destination $wsCfg
+        } else {
+            Write-Host "  Preserving existing $wsCfg" -ForegroundColor DarkGray
+        }
+
+        $wsCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\workspace.ps1`" %*`r`n"
+        Set-Content -LiteralPath (Join-Path $binDir 'workspace.cmd') -Value $wsCmd -Encoding Ascii
+        & $wsScript build
+
+        if ($SkipStartup) {
+            if ($UseElevated) { & $wsScript start -Elevated } else { & $wsScript start }
+        } else {
+            if ($UseElevated) { & $wsScript install -Elevated } else { & $wsScript install }
+        }
+    }
+
+    if ($installSc) {
+        if (Test-Path -LiteralPath $scScript) {
+            try { & $scScript stop | Out-Null } catch { }
+        }
+        Write-Host "[shortcuts] Fetching files & compiling GUI + daemon..." -ForegroundColor Yellow
+        Install-PayloadFile -RelPath 'tweaks\shortcuts\shortcuts-common.cs' -Destination (Join-Path $scriptsDir 'shortcuts-common.cs')
+        Install-PayloadFile -RelPath 'tweaks\shortcuts\shortcuts-daemon.cs' -Destination (Join-Path $scriptsDir 'shortcuts-daemon.cs')
+        Install-PayloadFile -RelPath 'tweaks\shortcuts\shortcuts-gui.cs'    -Destination (Join-Path $scriptsDir 'shortcuts-gui.cs')
+        Install-PayloadFile -RelPath 'tweaks\shortcuts\shortcuts.ps1'       -Destination $scScript
+
+        $scCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\shortcuts.ps1`" %*`r`n"
+        Set-Content -LiteralPath (Join-Path $binDir 'shortcuts.cmd') -Value $scCmd -Encoding Ascii
+        & $scScript build
+
+        if ($SkipStartup) {
+            if ($UseElevated) { & $scScript start -Elevated } else { & $scScript start }
+        } else {
+            if ($UseElevated) { & $scScript install -Elevated } else { & $scScript install }
+        }
+
+        if ($LaunchGui) {
+            & $scScript gui
+        }
+    }
+
     Add-ToUserPath -TargetBin $binDir
-
-    Write-Host "[3/4] Compiling workspace.exe with built-in .NET csc.exe..." -ForegroundColor Yellow
-    & $wsScript build
-
-    Write-Host "[4/4] Starting workspace daemon..." -ForegroundColor Yellow
-    if ($SkipStartup) {
-        if ($UseElevated) { & $wsScript start -Elevated }
-        else { & $wsScript start }
-    } else {
-        if ($UseElevated) { & $wsScript install -Elevated }
-        else { & $wsScript install }
-    }
 
     Write-Host ""
     Write-Host "windows-tweaks installed successfully!" -ForegroundColor Green
     Write-Host "  Install dir : $InstallDir"
-    Write-Host "  Config file : $wsConfig"
-    Write-Host "  CLI command : workspace status | reload | stop | restart | config"
-    Write-Host ""
-    Write-Host "Shortcuts active now:" -ForegroundColor Cyan
-    Write-Host "  Win + 1..9         Switch to workspace 1..9 (auto-creates if missing)"
-    Write-Host "  Win + Shift + 1..9 Move active window to workspace 1..9 and follow"
-    Write-Host "  Win + Alt + 1..9   Move active window silently"
-    Write-Host "  Win + PageUp/Down  Previous / Next workspace"
-    Write-Host "  Win + MouseWheel   Scroll through workspaces"
-    Write-Host "  Win + ``            Toggle back and forth to previous workspace"
+    Write-Host "  Config dir  : $configDir"
+    if ($installWs) {
+        Write-Host "  workspace   : running (Win+1..9 workspaces) -> run 'workspace status'" -ForegroundColor Cyan
+    }
+    if ($installSc) {
+        Write-Host "  shortcuts   : running (Settings GUI)      -> run 'shortcuts' to open GUI" -ForegroundColor Cyan
+    }
 }
 
-Invoke-WindowsTweaksInstall -InstallDir $Dir -LocalSourceDir $scriptRoot -UseElevated:$Elevated -SkipStartup:$NoStartup -OverwriteConfig:$ForceConfig -DoUninstall:$Uninstall
+Invoke-WindowsTweaksInstall -SelectedTweak $Tweak -InstallDir $Dir -LocalSourceDir $scriptRoot -UseElevated:$Elevated -SkipStartup:$NoStartup -OverwriteConfig:$ForceConfig -LaunchGui:$OpenGui -DoUninstall:$Uninstall

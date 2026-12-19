@@ -27,10 +27,17 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RootDir = Split-Path -Parent $ScriptDir
+$FolderName = Split-Path -Leaf $ScriptDir
+if ($FolderName -ieq 'scripts') {
+    $RootDir = Split-Path -Parent $ScriptDir
+    $ExePath = Join-Path (Join-Path $RootDir 'apps') 'workspace.exe'
+    $ConfigPath = Join-Path (Join-Path $RootDir 'config') 'workspace.ini'
+} else {
+    $RootDir = $ScriptDir
+    $ExePath = Join-Path (Join-Path $ScriptDir 'bin') 'workspace.exe'
+    $ConfigPath = Join-Path $ScriptDir 'workspace.ini'
+}
 $SourcePath = Join-Path $ScriptDir 'workspace.cs'
-$ExePath = Join-Path (Join-Path $RootDir 'apps') 'workspace.exe'
-$ConfigPath = Join-Path (Join-Path $RootDir 'config') 'workspace.ini'
 $TaskName = 'WindowsTweaksWorkspace'
 $RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
@@ -65,7 +72,7 @@ function Invoke-Build {
     if (-not $needsBuild) { return $false }
 
     if (@(Get-DaemonProcesses).Count -gt 0) {
-        throw "workspace is currently running. Run '.\scripts\workspace.ps1 restart' to stop, rebuild, and start."
+        throw "workspace is currently running. Run 'workspace restart' to stop, rebuild, and start."
     }
 
     $csc = Find-CscCompiler
