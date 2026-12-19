@@ -1096,22 +1096,19 @@ namespace WindowsTweaks.Shortcuts
             }));
         }
 
-        private void ValidateState()
+        private bool ValidateState()
         {
             List<string> warnings = new List<string>();
+            bool blocked = false;
             string norm = HotkeyHelper.Normalize(_working.Hotkey);
 
-            if (!string.IsNullOrEmpty(norm))
+            if (!string.IsNullOrEmpty(norm) && (_working.Enabled || string.IsNullOrEmpty(_working.Id)))
             {
-                for (int i = 0; i < _allEntries.Count; i++)
+                string conflictMsg = ShortcutStore.GetBlockingConflictMessage(_allEntries, norm, _working.Id, MainWindow.IsWorkspaceDaemonRunning());
+                if (!string.IsNullOrEmpty(conflictMsg))
                 {
-                    ShortcutEntry other = _allEntries[i];
-                    if (other.Id == _working.Id || !other.Enabled) continue;
-                    if (string.Equals(HotkeyHelper.Normalize(other.Hotkey), norm, StringComparison.OrdinalIgnoreCase))
-                    {
-                        warnings.Add("Conflicts with active shortcut: " + other.Name + " (" + other.Hotkey + ").");
-                        break;
-                    }
+                    warnings.Add("Blocked: " + conflictMsg);
+                    blocked = true;
                 }
             }
 
@@ -1129,6 +1126,9 @@ namespace WindowsTweaks.Shortcuts
             {
                 _warningBanner.Visibility = Visibility.Collapsed;
             }
+
+            if (_saveBtn != null) _saveBtn.IsEnabled = !blocked;
+            return !blocked;
         }
 
         private void OnSaveClicked(object sender, RoutedEventArgs e)
@@ -1145,6 +1145,16 @@ namespace WindowsTweaks.Shortcuts
             {
                 MessageBox.Show(this, "Please record a valid trigger hotkey (modifier + non-modifier key, or a single non-modifier key).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
+            }
+
+            if (_working.Enabled || string.IsNullOrEmpty(_working.Id))
+            {
+                string conflictMsg = ShortcutStore.GetBlockingConflictMessage(_allEntries, trig.Normalized, _working.Id, MainWindow.IsWorkspaceDaemonRunning());
+                if (!string.IsNullOrEmpty(conflictMsg))
+                {
+                    MessageBox.Show(this, conflictMsg, "Shortcut Conflict", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
             }
 
             string type = CurrentActionType;
@@ -1638,6 +1648,12 @@ namespace WindowsTweaks.Shortcuts
                 Button resetBtn = new Button { Content = "Reset", Style = WinTheme.CreateFluentButtonStyle(false), Padding = new Thickness(9, 4, 9, 4), Margin = new Thickness(0, 0, 6, 0) };
                 resetBtn.Click += delegate
                 {
+                    string conflictMsg = ShortcutStore.GetBlockingConflictMessage(_entries, entry.DefaultHotkey, entry.Id, IsWorkspaceDaemonRunning());
+                    if (!string.IsNullOrEmpty(conflictMsg))
+                    {
+                        MessageBox.Show(this, "Cannot reset '" + entry.Name + "': " + conflictMsg, "Shortcut Conflict", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
                     entry.Hotkey = entry.DefaultHotkey;
                     entry.ActionType = ShortcutActionType.BuiltIn;
                     entry.ActionValue = entry.DefaultHotkey;
@@ -1670,6 +1686,16 @@ namespace WindowsTweaks.Shortcuts
             toggle.Click += delegate
             {
                 bool next = toggle.IsChecked == true;
+                if (next)
+                {
+                    string conflictMsg = ShortcutStore.GetBlockingConflictMessage(_entries, entry.Hotkey, entry.Id, IsWorkspaceDaemonRunning());
+                    if (!string.IsNullOrEmpty(conflictMsg))
+                    {
+                        toggle.IsChecked = false;
+                        MessageBox.Show(this, "Cannot enable '" + entry.Name + "': " + conflictMsg, "Shortcut Conflict", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                }
                 if (entry.Protected && !next)
                 {
                     MessageBoxResult r = MessageBox.Show(this,
@@ -1737,16 +1763,29 @@ namespace WindowsTweaks.Shortcuts
             Dictionary<string, ShortcutEntry> defMap = new Dictionary<string, ShortcutEntry>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < defaults.Count; i++) defMap[defaults[i].Id] = defaults[i];
 
+            List<string> skipped = new List<string>();
             for (int i = 0; i < _entries.Count; i++)
             {
                 ShortcutEntry cur = _entries[i];
                 ShortcutEntry def;
                 if (cur.IsBuiltIn && defMap.TryGetValue(cur.Id, out def))
                 {
+                    string conflictMsg = ShortcutStore.GetBlockingConflictMessage(_entries, def.DefaultHotkey, cur.Id, IsWorkspaceDaemonRunning());
+                    if (!string.IsNullOrEmpty(conflictMsg))
+                    {
+                        skipped.Add(cur.Name + " (" + def.DefaultHotkey + ")");
+                        continue;
+                    }
                     _entries[i] = def.Clone();
                 }
             }
             SaveAndReload();
+            if (skipped.Count > 0)
+            {
+                MessageBox.Show(this,
+                    "Skipped resetting " + skipped.Count + " built-in shortcut(s) that conflict with active shortcuts:\n- " + string.Join("\n- ", skipped.ToArray()),
+                    "Some Shortcuts Kept", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
         }
 
         private void SaveAndReload()
@@ -1757,7 +1796,7 @@ namespace WindowsTweaks.Shortcuts
             RefreshDaemonStatus();
         }
 
-        private static bool IsWorkspaceDaemonRunning()
+        public static bool IsWorkspaceDaemonRunning()
         {
             try { using (Mutex m = Mutex.OpenExisting("Local\\KarioWorkspaceDaemon")) { return m != null; } }
             catch (UnauthorizedAccessException) { return true; }

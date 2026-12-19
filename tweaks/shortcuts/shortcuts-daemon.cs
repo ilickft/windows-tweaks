@@ -302,6 +302,7 @@ namespace WindowsTweaks.Shortcuts
                         r.AllowRepeat = e.ActionValue == "VolumeUp" || e.ActionValue == "VolumeDown";
                     }
 
+                    if (tbl.Map.ContainsKey(trig.KeyMask)) continue;
                     tbl.List.Add(r);
                     tbl.Map[trig.KeyMask] = r;
                     activeKeys.Add(trig.KeyMask);
@@ -311,6 +312,7 @@ namespace WindowsTweaks.Shortcuts
                     if (!e.Enabled) continue;
                     ParsedHotkey trig = HotkeyHelper.Parse(e.Hotkey);
                     if (trig == null) continue;
+                    if (tbl.Map.ContainsKey(trig.KeyMask)) continue;
 
                     CompiledRule r = new CompiledRule();
                     r.Index = tbl.List.Count;

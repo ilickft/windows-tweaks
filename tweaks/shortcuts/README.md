@@ -9,7 +9,7 @@ At startup, all **55 built-in Windows shortcuts** (Explorer, Settings, Search, S
 ## GUI Highlights
 - **Native Windows 11 Theme:** Uses Windows 11 Mica backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`), rounded window corners, Windows Light/Dark mode (`AppsUseLightTheme`), Windows Accent color, and `Segoe Fluent Icons`.
 - **Live Shortcut Recorder:** Press `"Record shortcut"` and press any combo (even `Win + E`, `Win + Shift + S`, `Alt + Space`, `CapsLock`) — captured cleanly without triggering Windows or popping up the Start Menu.
-- **Conflict & Protection Warnings:** Alerts if a hotkey conflicts with another active shortcut or targets a protected system shortcut (`Win + L`, `Alt + Tab`).
+- **Strict Conflict Protection:** Blocks adding, saving, re-enabling, or resetting a shortcut if its hotkey conflicts with any enabled built-in, custom, or active Workspace tweak shortcut, plus warns on protected system shortcuts (`Win + L`, `Alt + Tab`).
 - **Instant Hot-Reload:** Saving changes immediately writes `config/shortcuts.json` and signals the background daemon with no restart needed.
 - **Zero UI Overhead at Idle:** Closing the Settings window exits `shortcuts-ui.exe` completely; only the tiny `shortcuts.exe` daemon stays in the background.
 

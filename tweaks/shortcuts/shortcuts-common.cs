@@ -434,6 +434,63 @@ namespace WindowsTweaks.Shortcuts
             return sibling;
         }
 
+        public static ShortcutEntry FindConflict(List<ShortcutEntry> entries, string candidateHotkey, string selfId)
+        {
+            string norm = HotkeyHelper.Normalize(candidateHotkey);
+            if (string.IsNullOrEmpty(norm) || entries == null) return null;
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                ShortcutEntry other = entries[i];
+                if (!other.Enabled) continue;
+                if (!string.IsNullOrEmpty(selfId) && string.Equals(other.Id, selfId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.Equals(HotkeyHelper.Normalize(other.Hotkey), norm, StringComparison.OrdinalIgnoreCase))
+                    return other;
+            }
+            return null;
+        }
+
+        public static string FindWorkspaceConflict(string candidateHotkey, bool workspaceRunning)
+        {
+            if (!workspaceRunning) return null;
+            ParsedHotkey p = HotkeyHelper.Parse(candidateHotkey);
+            if (p == null) return null;
+
+            if (p.Win && !p.Ctrl && !p.Alt && !p.Shift)
+            {
+                if (p.VkCode >= 0x31 && p.VkCode <= 0x39) return "Workspace tweak (switch workspace)";
+                if (p.VkCode == 0x21 || p.VkCode == 0x22) return "Workspace tweak (step workspace)";
+                if (p.VkCode == 0xC0) return "Workspace tweak (previous workspace)";
+            }
+            if (p.Win && p.Shift && !p.Ctrl && !p.Alt && p.VkCode >= 0x31 && p.VkCode <= 0x39)
+            {
+                return "Workspace tweak (move window to workspace)";
+            }
+            if (p.Win && p.Alt && !p.Ctrl && !p.Shift && p.VkCode >= 0x31 && p.VkCode <= 0x39)
+            {
+                return "Workspace tweak (silent move to workspace)";
+            }
+            return null;
+        }
+
+        public static string GetBlockingConflictMessage(List<ShortcutEntry> entries, string candidateHotkey, string selfId, bool workspaceRunning)
+        {
+            ShortcutEntry conflict = FindConflict(entries, candidateHotkey, selfId);
+            if (conflict != null)
+            {
+                return string.Format("'{0}' is already assigned to '{1}'. Disable or edit '{1}' first, or pick a different hotkey.",
+                    HotkeyHelper.Normalize(candidateHotkey), conflict.Name);
+            }
+            string wsConflict = FindWorkspaceConflict(candidateHotkey, workspaceRunning);
+            if (!string.IsNullOrEmpty(wsConflict))
+            {
+                return string.Format("'{0}' is currently handled by {1}. Stop Workspace or pick a different hotkey.",
+                    HotkeyHelper.Normalize(candidateHotkey), wsConflict);
+            }
+            return null;
+        }
+
         public static List<ShortcutEntry> LoadOrSeed(string path)
         {
             List<ShortcutEntry> defaults = BuiltInCatalog.CreateDefaults();
