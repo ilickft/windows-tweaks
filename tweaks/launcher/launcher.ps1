@@ -204,6 +204,15 @@ function Test-IsAdmin {
 }
 
 function Test-NativeHostsDisabled {
+    $targets = @(
+        'C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe',
+        'C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
+    )
+    foreach ($p in $targets) {
+        if ((Test-Path -LiteralPath ($p + '.bak')) -and (-not (Test-Path -LiteralPath $p))) {
+            return $true
+        }
+    }
     $base = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
     foreach ($name in @('SearchHost.exe', 'StartMenuExperienceHost.exe')) {
         if (Test-Path -LiteralPath (Join-Path $base "$name\WindowsTweaksDisabled")) {
@@ -253,11 +262,11 @@ function Install-Startup {
     } elseif ($DisableSystemHosts -eq 'ask' -and (-not (Test-NativeHostsDisabled))) {
         if ([Environment]::UserInteractive -and (-not [Console]::IsInputRedirected)) {
             Write-Host ""
-            Write-Host "[Experimental] Optional (requires Administrator UAC prompt):" -ForegroundColor Yellow
-            Write-Host "  Attempt to kill & disable native SearchHost.exe and StartMenuExperienceHost.exe?"
-            Write-Host "  (Note: Unreliable on Win11 - SearchHost stays killed, but StartMenuExperienceHost respawns via taskbar/UWP.)"
-            Write-Host "  (Re-enabled automatically on 'launcher uninstall'.)"
-            $ans = Read-Host "Enable experimental SearchHost/StartMenu block? [y/N]"
+            Write-Host "Optional (requires Administrator UAC prompt):" -ForegroundColor Yellow
+            Write-Host "  Kill & disable native Windows SearchHost.exe and StartMenuExperienceHost.exe?"
+            Write-Host "  (Backs up original permissions, kills both, and renames both .exe files to .bak so Windows stops respawning them.)"
+            Write-Host "  (Restored automatically with TrustedInstaller ownership on 'launcher uninstall'.)"
+            $ans = Read-Host "Disable native Windows SearchHost & StartMenuExperienceHost? [y/N]"
             if ($ans -match '^(y|yes)$') { $wantDisable = $true }
         }
     }
@@ -307,10 +316,10 @@ Commands:
   launcher status             Show PID, CPU, RAM, and widget configuration
   launcher reload             Reload launcher.json
   launcher build              Compile launcher.exe
-  launcher install [-Elevated] Auto-start at Windows logon (prompts for experimental host disable)
-  launcher uninstall          Remove auto-start, re-enable native Search/Start hosts (Admin if disabled), & stop
-  launcher disable-hosts      [Experimental] Kill & IFEO-block SearchHost/StartMenuExperienceHost (Admin; StartMenu respawns on Win11)
-  launcher enable-hosts       Re-enable native SearchHost.exe & StartMenuExperienceHost.exe (Admin)
+  launcher install [-Elevated] Auto-start at Windows logon (asks whether to disable native Search/Start hosts)
+  launcher uninstall          Remove auto-start, restore native Search/Start hosts (Admin if disabled), & stop
+  launcher disable-hosts      Save ACLs, kill & rename SearchHost/StartMenuExperienceHost to .bak (Admin)
+  launcher enable-hosts       Rename .bak back & restore original ACLs + TrustedInstaller owner (Admin)
   launcher config             Print launcher.json path
 "@
 }

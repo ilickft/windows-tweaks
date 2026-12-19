@@ -3,6 +3,14 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.4.0 — Reliable Binary Rename + ACL Backup for SearchHost & StartMenuExperienceHost
+
+### Changed
+- **Switched native Start/Search host disabling to ACL backup + `.bak` binary rename (`NativeHostsManager`)**:
+  - Instead of Windows 11 `IFEO UseFilter` (which `StartMenuExperienceHost.exe` bypassed/respawned past), `disable-hosts` / Settings GUI / logon setup now backs up original SDDLs (`icacls /save` to `C:\ProgramData\windows-tweaks\native-hosts-backup\`), grants Admin access on the two exact `.exe` files (`takeown /a` + `icacls /grant *S-1-5-32-544:(F)`), kills both processes in a tight retry loop, and renames both `SearchHost.exe` and `StartMenuExperienceHost.exe` to `.bak` so Windows cannot respawn them.
+  - Cleans up any legacy `v1.3.0`/`v1.3.1` IFEO `WindowsTweaksDisabled` entries automatically.
+  - **Clean Uninstall / Restore**: `launcher uninstall`, `launcher enable-hosts`, or unchecking logon startup / toggle in `launcher settings` renames `.bak` back to `.exe`, restores saved original ACLs (`icacls /restore` with exact SID fallback), and restores `NT SERVICE\TrustedInstaller` ownership.
+
 ## v1.3.1 — Mark Native Host Blocking as Experimental
 
 ### Changed

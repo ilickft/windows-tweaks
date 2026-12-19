@@ -1843,10 +1843,14 @@ namespace WindowsTweaks.Launcher
         {
             public readonly string ExeName;
             public readonly string FullPath;
-            public HostTarget(string exeName, string fullPath)
+            public readonly string BakPath;
+            public readonly string AclBackupName;
+            public HostTarget(string exeName, string fullPath, string aclBackupName)
             {
                 ExeName = exeName;
                 FullPath = fullPath;
+                BakPath = fullPath + ".bak";
+                AclBackupName = aclBackupName;
             }
         }
 
@@ -1855,9 +1859,17 @@ namespace WindowsTweaks.Launcher
 
         public static readonly HostTarget[] Targets = new HostTarget[]
         {
-            new HostTarget("SearchHost.exe", @"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"),
-            new HostTarget("StartMenuExperienceHost.exe", @"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe")
+            new HostTarget("SearchHost.exe", @"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe", "SearchHost.acl"),
+            new HostTarget("StartMenuExperienceHost.exe", @"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe", "StartMenuExperienceHost.acl")
         };
+
+        public static string BackupDir()
+        {
+            return System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "windows-tweaks",
+                "native-hosts-backup");
+        }
 
         public static bool IsAdministrator()
         {
@@ -1871,106 +1883,233 @@ namespace WindowsTweaks.Launcher
 
         public static bool IsDisabled()
         {
-            return IsDisabledInRoot(Registry.LocalMachine, DefaultIfeoSubKey);
+            return IsDisabledInState(Targets, Registry.LocalMachine, DefaultIfeoSubKey);
         }
 
-        public static bool IsDisabledInRoot(RegistryKey root, string ifeoSubKey)
+        public static bool IsDisabledInState(HostTarget[] targets, RegistryKey ifeoRoot, string ifeoSubKey)
         {
-            if (root == null) return false;
-            try
+            for (int i = 0; i < targets.Length; i++)
             {
-                for (int i = 0; i < Targets.Length; i++)
+                HostTarget t = targets[i];
+                if (File.Exists(t.BakPath) && !File.Exists(t.FullPath)) return true;
+                if (ifeoRoot != null)
                 {
-                    using (RegistryKey k = root.OpenSubKey(ifeoSubKey + "\\" + Targets[i].ExeName + "\\" + MarkerSubKeyName, false))
-                    {
-                        if (k != null) return true;
-                    }
-                }
-            }
-            catch { }
-            return false;
-        }
-
-        public static void Disable(RegistryKey root, string ifeoSubKey, bool killRunning)
-        {
-            string dbg = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "systray.exe");
-            for (int i = 0; i < Targets.Length; i++)
-            {
-                HostTarget t = Targets[i];
-                using (RegistryKey exeKey = root.CreateSubKey(ifeoSubKey + "\\" + t.ExeName))
-                {
-                    if (exeKey == null) throw new InvalidOperationException("Failed to open IFEO key for " + t.ExeName);
-                    exeKey.SetValue("UseFilter", 1, RegistryValueKind.DWord);
-                    using (RegistryKey filterKey = exeKey.CreateSubKey(MarkerSubKeyName))
-                    {
-                        if (filterKey == null) throw new InvalidOperationException("Failed to open IFEO filter key for " + t.ExeName);
-                        filterKey.SetValue("FilterFullPath", t.FullPath, RegistryValueKind.String);
-                        filterKey.SetValue("Debugger", dbg, RegistryValueKind.String);
-                    }
-                }
-            }
-            if (killRunning) KillTargetProcesses();
-        }
-
-        public static void Enable(RegistryKey root, string ifeoSubKey)
-        {
-            for (int i = 0; i < Targets.Length; i++)
-            {
-                HostTarget t = Targets[i];
-                string exeRel = ifeoSubKey + "\\" + t.ExeName;
-                bool deleteExeKey = false;
-                using (RegistryKey exeKey = root.OpenSubKey(exeRel, true))
-                {
-                    if (exeKey == null) continue;
-                    exeKey.DeleteSubKeyTree(MarkerSubKeyName, false);
-                    if (exeKey.SubKeyCount == 0)
-                    {
-                        string[] valNames = exeKey.GetValueNames();
-                        bool onlyUseFilter = valNames.Length == 0 ||
-                            (valNames.Length == 1 && string.Equals(valNames[0], "UseFilter", StringComparison.OrdinalIgnoreCase));
-                        if (onlyUseFilter)
-                        {
-                            exeKey.DeleteValue("UseFilter", false);
-                            if (exeKey.ValueCount == 0) deleteExeKey = true;
-                        }
-                    }
-                }
-                if (deleteExeKey)
-                {
-                    using (RegistryKey ifeo = root.OpenSubKey(ifeoSubKey, true))
-                    {
-                        if (ifeo != null) ifeo.DeleteSubKey(t.ExeName, false);
-                    }
-                }
-            }
-        }
-
-        public static void KillTargetProcesses()
-        {
-            int curSession = Process.GetCurrentProcess().SessionId;
-            for (int i = 0; i < Targets.Length; i++)
-            {
-                HostTarget t = Targets[i];
-                string procName = System.IO.Path.GetFileNameWithoutExtension(t.ExeName);
-                Process[] procs = Process.GetProcessesByName(procName);
-                for (int j = 0; j < procs.Length; j++)
-                {
-                    Process p = procs[j];
                     try
                     {
-                        if (p.SessionId != curSession) continue;
-                        string exePath = Native.GetProcessExePath((uint)p.Id);
-                        if (string.IsNullOrEmpty(exePath) || string.Equals(exePath, t.FullPath, StringComparison.OrdinalIgnoreCase))
+                        using (RegistryKey k = ifeoRoot.OpenSubKey(ifeoSubKey + "\\" + t.ExeName + "\\" + MarkerSubKeyName, false))
                         {
-                            p.Kill();
-                            p.WaitForExit(1500);
+                            if (k != null) return true;
                         }
                     }
                     catch { }
-                    finally
+                }
+            }
+            return false;
+        }
+
+        private static int RunSystemTool(string exeName, string args)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), exeName);
+            psi.Arguments = args;
+            psi.UseShellExecute = false;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.CreateNoWindow = true;
+            using (Process p = Process.Start(psi))
+            {
+                p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                return p.ExitCode;
+            }
+        }
+
+        private static void CleanupLegacyIfeo(RegistryKey root, string ifeoSubKey, HostTarget[] targets)
+        {
+            if (root == null) return;
+            for (int i = 0; i < targets.Length; i++)
+            {
+                HostTarget t = targets[i];
+                string exeRel = ifeoSubKey + "\\" + t.ExeName;
+                bool deleteExeKey = false;
+                try
+                {
+                    using (RegistryKey exeKey = root.OpenSubKey(exeRel, true))
                     {
-                        try { p.Dispose(); } catch { }
+                        if (exeKey == null) continue;
+                        exeKey.DeleteSubKeyTree(MarkerSubKeyName, false);
+                        if (exeKey.SubKeyCount == 0)
+                        {
+                            string[] valNames = exeKey.GetValueNames();
+                            bool onlyUseFilter = valNames.Length == 0 ||
+                                (valNames.Length == 1 && string.Equals(valNames[0], "UseFilter", StringComparison.OrdinalIgnoreCase));
+                            if (onlyUseFilter)
+                            {
+                                exeKey.DeleteValue("UseFilter", false);
+                                if (exeKey.ValueCount == 0) deleteExeKey = true;
+                            }
+                        }
                     }
+                    if (deleteExeKey)
+                    {
+                        using (RegistryKey ifeo = root.OpenSubKey(ifeoSubKey, true))
+                        {
+                            if (ifeo != null) ifeo.DeleteSubKey(t.ExeName, false);
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public static void Disable(HostTarget[] targets, string backupDir, RegistryKey ifeoRoot, string ifeoSubKey, bool isSystemApps)
+        {
+            if (!IsAdministrator() && isSystemApps)
+            {
+                throw new UnauthorizedAccessException("Administrator privileges required.");
+            }
+
+            CleanupLegacyIfeo(ifeoRoot, ifeoSubKey, targets);
+            if (!Directory.Exists(backupDir)) Directory.CreateDirectory(backupDir);
+
+            for (int i = 0; i < targets.Length; i++)
+            {
+                HostTarget t = targets[i];
+                if (!File.Exists(t.FullPath) && File.Exists(t.BakPath)) continue;
+                if (!File.Exists(t.FullPath)) continue;
+
+                string aclFile = System.IO.Path.Combine(backupDir, t.AclBackupName);
+                if (!File.Exists(aclFile))
+                {
+                    RunSystemTool("icacls.exe", "\"" + t.FullPath + "\" /save \"" + aclFile + "\" /Q");
+                }
+
+                if (isSystemApps)
+                {
+                    int rcOwn = RunSystemTool("takeown.exe", "/f \"" + t.FullPath + "\" /a");
+                    int rcGrant = RunSystemTool("icacls.exe", "\"" + t.FullPath + "\" /grant *S-1-5-32-544:(F) /Q");
+                    if (rcOwn != 0 && rcGrant != 0)
+                    {
+                        throw new UnauthorizedAccessException("Failed to grant administrator permissions on " + t.ExeName);
+                    }
+                }
+
+                // Kill and rename immediately in a retry loop so Explorer cannot relock/respawn between steps
+                bool moved = false;
+                for (int attempt = 0; attempt < 6 && !moved; attempt++)
+                {
+                    KillSingleTarget(t);
+                    try
+                    {
+                        if (File.Exists(t.BakPath) && File.Exists(t.FullPath))
+                        {
+                            File.Delete(t.BakPath);
+                        }
+                        if (File.Exists(t.FullPath))
+                        {
+                            File.Move(t.FullPath, t.BakPath);
+                        }
+                        moved = !File.Exists(t.FullPath) && File.Exists(t.BakPath);
+                    }
+                    catch
+                    {
+                        Thread.Sleep(60);
+                    }
+                }
+
+                if (!moved && File.Exists(t.FullPath))
+                {
+                    throw new IOException("Could not rename locked binary: " + t.FullPath);
+                }
+            }
+        }
+
+        public static void Enable(HostTarget[] targets, string backupDir, RegistryKey ifeoRoot, string ifeoSubKey, bool isSystemApps)
+        {
+            if (!IsAdministrator() && isSystemApps)
+            {
+                throw new UnauthorizedAccessException("Administrator privileges required.");
+            }
+
+            CleanupLegacyIfeo(ifeoRoot, ifeoSubKey, targets);
+
+            for (int i = 0; i < targets.Length; i++)
+            {
+                HostTarget t = targets[i];
+                if (File.Exists(t.BakPath))
+                {
+                    if (!File.Exists(t.FullPath))
+                    {
+                        File.Move(t.BakPath, t.FullPath);
+                    }
+                    else
+                    {
+                        try { File.Delete(t.BakPath); } catch { }
+                    }
+                }
+
+                if (File.Exists(t.FullPath) && isSystemApps)
+                {
+                    string aclFile = System.IO.Path.Combine(backupDir, t.AclBackupName);
+                    string parentDir = System.IO.Path.GetDirectoryName(t.FullPath);
+                    if (File.Exists(aclFile) && !string.IsNullOrEmpty(parentDir))
+                    {
+                        int rcRestore = RunSystemTool("icacls.exe", "\"" + parentDir + "\" /restore \"" + aclFile + "\" /Q");
+                        if (rcRestore != 0)
+                        {
+                            RestoreFallbackAcls(t.FullPath);
+                        }
+                        try { File.Delete(aclFile); } catch { }
+                    }
+                    else
+                    {
+                        RestoreFallbackAcls(t.FullPath);
+                    }
+                    RunSystemTool("icacls.exe", "\"" + t.FullPath + "\" /setowner \"NT SERVICE\\TrustedInstaller\" /Q");
+                }
+            }
+
+            try
+            {
+                if (Directory.Exists(backupDir) && Directory.GetFiles(backupDir).Length == 0)
+                {
+                    Directory.Delete(backupDir, false);
+                }
+            }
+            catch { }
+        }
+
+        private static void RestoreFallbackAcls(string fullPath)
+        {
+            RunSystemTool("icacls.exe", "\"" + fullPath + "\" /inheritance:d /Q");
+            RunSystemTool("icacls.exe", "\"" + fullPath + "\" /grant \"NT SERVICE\\TrustedInstaller:(F)\" *S-1-5-32-544:(RX) *S-1-5-18:(RX) *S-1-5-32-545:(RX) *S-1-15-2-1:(RX) *S-1-15-2-2:(RX) /Q");
+            RunSystemTool("icacls.exe", "\"" + fullPath + "\" /remove:g *S-1-5-32-544 /Q");
+            RunSystemTool("icacls.exe", "\"" + fullPath + "\" /grant *S-1-5-32-544:(RX) /Q");
+        }
+
+        private static void KillSingleTarget(HostTarget t)
+        {
+            int curSession = Process.GetCurrentProcess().SessionId;
+            string procName = System.IO.Path.GetFileNameWithoutExtension(t.ExeName);
+            Process[] procs = Process.GetProcessesByName(procName);
+            for (int j = 0; j < procs.Length; j++)
+            {
+                Process p = procs[j];
+                try
+                {
+                    if (p.SessionId != curSession) continue;
+                    string exePath = Native.GetProcessExePath((uint)p.Id);
+                    if (string.IsNullOrEmpty(exePath) || string.Equals(exePath, t.FullPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        p.Kill();
+                        p.WaitForExit(350);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { p.Dispose(); } catch { }
                 }
             }
         }
@@ -1981,8 +2120,8 @@ namespace WindowsTweaks.Launcher
             {
                 try
                 {
-                    if (arg == "--disable-native-hosts") Disable(Registry.LocalMachine, DefaultIfeoSubKey, true);
-                    else if (arg == "--enable-native-hosts") Enable(Registry.LocalMachine, DefaultIfeoSubKey);
+                    if (arg == "--disable-native-hosts") Disable(Targets, BackupDir(), Registry.LocalMachine, DefaultIfeoSubKey, true);
+                    else if (arg == "--enable-native-hosts") Enable(Targets, BackupDir(), Registry.LocalMachine, DefaultIfeoSubKey, true);
                     return true;
                 }
                 catch { return false; }
@@ -2092,16 +2231,17 @@ namespace WindowsTweaks.Launcher
             _shellChk = AddToggleCard(stack, "Shell command prefix (> cmd)", "Run PowerShell commands directly using '>' prefix.", _cfg.EnableShellPrefix);
             _webChk = AddToggleCard(stack, "Web search prefix (? query)", "Search the web in your default browser using '?' prefix.", _cfg.EnableWebSearchPrefix);
             _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
-            _disableNativeHostsChk = AddToggleCard(stack, "[Experimental] Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Unreliable on Win11: IFEO kills SearchHost, but StartMenuExperienceHost respawns via UWP/taskbar Start button; restores on uninstall.", NativeHostsManager.IsDisabled());
+            _disableNativeHostsChk = AddToggleCard(stack, "Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Backs up ACLs, kills both, and renames both .exe files to .bak so Windows cannot respawn them; restores on uninstall.", NativeHostsManager.IsDisabled());
             _startupChk.Checked += delegate
             {
                 if (_disableNativeHostsChk.IsChecked == true) return;
                 MessageBoxResult r = MessageBox.Show(
                     this,
-                    "[Experimental] Also try to kill and disable SearchHost.exe and StartMenuExperienceHost.exe?\n\n" +
-                    "- Note: On Windows 11, SearchHost may stay off, but StartMenuExperienceHost typically respawns via UWP/taskbar Start button.\n" +
-                    "- Requires Administrator (UAC) approval on save; restored automatically on disable/uninstall.",
-                    "Disable Native Start & Search Hosts? [Experimental]",
+                    "Also kill and disable Windows' SearchHost.exe and StartMenuExperienceHost.exe?\n\n" +
+                    "- Requires Administrator (UAC) approval on save.\n" +
+                    "- Saves original permissions, kills both processes, and renames both .exe files to .bak so Windows stops respawning them.\n" +
+                    "- Restores original names, ACLs, and TrustedInstaller ownership on disable or uninstall.",
+                    "Disable Native Start & Search Hosts?",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
                 if (r == MessageBoxResult.Yes)
@@ -3327,7 +3467,7 @@ namespace WindowsTweaks.Launcher
             {
                 try
                 {
-                    NativeHostsManager.Disable(Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
+                    NativeHostsManager.Disable(NativeHostsManager.Targets, NativeHostsManager.BackupDir(), Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
                     return 0;
                 }
                 catch (UnauthorizedAccessException) { return 5; }
@@ -3338,7 +3478,7 @@ namespace WindowsTweaks.Launcher
             {
                 try
                 {
-                    NativeHostsManager.Enable(Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey);
+                    NativeHostsManager.Enable(NativeHostsManager.Targets, NativeHostsManager.BackupDir(), Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
                     return 0;
                 }
                 catch (UnauthorizedAccessException) { return 5; }
