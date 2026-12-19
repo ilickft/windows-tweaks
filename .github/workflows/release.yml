@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to publish"
+        description: "Optional explicit release tag override (leave blank for auto-versioning)"
         required: false
-        default: "v1.0.0"
+        default: ""
 
 permissions:
   contents: write
@@ -24,6 +24,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Validate PowerShell scripts
         shell: powershell
@@ -125,18 +128,129 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
-      - name: Determine release tag
+      - name: Determine release tag and build release notes
         id: tag
         shell: powershell
         run: |
-          if ('${{ github.ref }}'.StartsWith('refs/tags/')) {
-            $t = '${{ github.ref_name }}'
-          } elseif ('${{ inputs.release_tag }}' -ne '') {
-            $t = '${{ inputs.release_tag }}'
-          } else {
-            $t = 'v1.0.0'
+          $ErrorActionPreference = 'Stop'
+
+          function Parse-SemVer([string]$tag) {
+            if ($tag -match '^v?(\d+)\.(\d+)\.(\d+)$') {
+              return [PSCustomObject]@{
+                Tag   = ('v' + $Matches[1] + '.' + $Matches[2] + '.' + $Matches[3])
+                Major = [int]$Matches[1]
+                Minor = [int]$Matches[2]
+                Patch = [int]$Matches[3]
+              }
+            }
+            return $null
           }
-          "tag=$t" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          $rawTags = @(git tag -l 'v*' | Where-Object { $_ -and $_.Trim() -ne '' })
+          $semTags = @()
+          foreach ($rt in $rawTags) {
+            $parsed = Parse-SemVer $rt.Trim()
+            if ($parsed) { $semTags += $parsed }
+          }
+          $semTags = @($semTags | Sort-Object Major, Minor, Patch)
+          $latest = if ($semTags.Count -gt 0) { $semTags[$semTags.Count - 1] } else { $null }
+
+          $refStr = '${{ github.ref }}'
+          $refName = '${{ github.ref_name }}'
+          $inputTag = '${{ inputs.release_tag }}'
+
+          $targetTag = $null
+          if ($refStr.StartsWith('refs/tags/')) {
+            $targetTag = $refName
+          } elseif (-not [string]::IsNullOrWhiteSpace($inputTag)) {
+            $targetTag = $inputTag.Trim()
+          } else {
+            $desired = $null
+            if (Test-Path -LiteralPath 'VERSION') {
+              $desired = Parse-SemVer ((Get-Content -LiteralPath 'VERSION' -Raw).Trim())
+            }
+            $existingSet = @{}
+            foreach ($st in $semTags) { $existingSet[$st.Tag] = $true }
+
+            if ($desired -and (-not $existingSet.ContainsKey($desired.Tag))) {
+              if (-not $latest -or
+                  ($desired.Major -gt $latest.Major) -or
+                  ($desired.Major -eq $latest.Major -and $desired.Minor -gt $latest.Minor) -or
+                  ($desired.Major -eq $latest.Major -and $desired.Minor -eq $latest.Minor -and $desired.Patch -gt $latest.Patch)) {
+                $targetTag = $desired.Tag
+              }
+            }
+            if (-not $targetTag) {
+              if ($latest) {
+                $targetTag = ('v' + $latest.Major + '.' + $latest.Minor + '.' + ($latest.Patch + 1))
+              } else {
+                $targetTag = 'v1.0.0'
+              }
+            }
+          }
+
+          $prevTag = $null
+          foreach ($st in $semTags) {
+            if ($st.Tag -ne $targetTag) { $prevTag = $st.Tag }
+          }
+
+          $notes = New-Object System.Collections.Generic.List[string]
+          $changelogBody = ''
+          if (Test-Path -LiteralPath 'CHANGELOG.md') {
+            $lines = Get-Content -LiteralPath 'CHANGELOG.md' -Encoding UTF8
+            $capturing = $false
+            $buf = New-Object System.Collections.Generic.List[string]
+            $escTag = [regex]::Escape($targetTag)
+            foreach ($ln in $lines) {
+              if ($ln -match ("^##\s+" + $escTag + "(\s|$)")) {
+                $capturing = $true
+                continue
+              }
+              if ($capturing -and $ln -match '^##\s+') { break }
+              if ($capturing) { $buf.Add($ln) }
+            }
+            $changelogBody = ($buf -join "`n").Trim()
+          }
+
+          if (-not [string]::IsNullOrWhiteSpace($changelogBody)) {
+            $notes.Add($changelogBody)
+            $notes.Add('')
+          } else {
+            $notes.Add("### What's Changed")
+          }
+
+          $commitLines = @()
+          if ($prevTag) {
+            $commitLines = @(git log "$prevTag..HEAD" --no-merges '--pretty=format:- %s (`%h`)' | Where-Object { $_ })
+          } else {
+            $commitLines = @(git log -n 15 --no-merges '--pretty=format:- %s (`%h`)' | Where-Object { $_ })
+          }
+          if ($commitLines.Count -gt 0) {
+            if (-not [string]::IsNullOrWhiteSpace($changelogBody)) {
+              $notes.Add('### Commits in This Release')
+            }
+            foreach ($cl in $commitLines) { $notes.Add($cl) }
+            $notes.Add('')
+          }
+
+          $notes.Add('### Downloads')
+          $notes.Add('- `windows-tweaks-portable.zip` — Complete portable bundle (`apps/`, `config/`, `scripts/`)')
+          $notes.Add('- `launcher.exe` — COSMIC-style Start Menu replacement + Settings GUI')
+          $notes.Add('- `shortcuts-ui.exe` + `shortcuts.exe` — Windows 11 Settings Shortcut Customizer')
+          $notes.Add('- `workspace.exe` (+ `workspace.ini`) — Linux-style virtual workspace switcher')
+          $notes.Add('')
+
+          $repoSlug = '${{ github.repository }}'
+          if ($prevTag) {
+            $notes.Add("**Full Changelog**: https://github.com/$repoSlug/compare/$prevTag...$targetTag")
+          } else {
+            $notes.Add("**Full Changelog**: https://github.com/$repoSlug/commits/$targetTag")
+          }
+
+          Set-Content -Path 'release-notes.md' -Value ($notes -join "`n") -Encoding utf8
+          Write-Host "Target release tag: $targetTag (previous: $prevTag)"
+          Get-Content 'release-notes.md'
+          "tag=$targetTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -144,7 +258,8 @@ jobs:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: "Windows Tweaks ${{ steps.tag.outputs.tag }}"
           target_commitish: ${{ github.sha }}
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
           make_latest: true
           files: |
             release-assets/workspace.exe

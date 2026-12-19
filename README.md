@@ -16,7 +16,7 @@ A collection of lightweight, zero-bloat Windows 11 tweaks compiled natively from
 
 ### 1. Pre-built EXEs (GitHub Releases)
 
-Download ready-to-run binaries directly from the **[Releases page](https://github.com/ilickft/windows-tweaks/releases/latest)**:
+Download ready-to-run binaries directly from the **[Releases page](https://github.com/ilickft/windows-tweaks/releases/latest)** (see [CHANGELOG.md](CHANGELOG.md) for release notes):
 - **`windows-tweaks-portable.zip`** — Complete portable bundle (`apps/`, `config/`, `scripts/`).
 - **`shortcuts-ui.exe`** + **`shortcuts.exe`** — Drop into any folder and open `shortcuts-ui.exe` for the Windows 11 Settings GUI.
 - **`launcher.exe`** — Standalone COSMIC-style Win-key launcher + Settings GUI.
