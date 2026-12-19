@@ -204,13 +204,17 @@ function Test-IsAdmin {
 }
 
 function Test-NativeHostsDisabled {
-    $targets = @(
-        'C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe',
-        'C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
-    )
-    foreach ($p in $targets) {
-        if ((Test-Path -LiteralPath ($p + '.bak')) -and (-not (Test-Path -LiteralPath $p))) {
-            return $true
+    $sysApps = Join-Path $env:WINDIR 'SystemApps'
+    if (Test-Path -LiteralPath $sysApps) {
+        $dirs = @($sysApps)
+        $dirs += @(Get-ChildItem -LiteralPath $sysApps -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        foreach ($d in $dirs) {
+            foreach ($exe in @('SearchHost.exe', 'StartMenuExperienceHost.exe')) {
+                $full = Join-Path $d $exe
+                if ((Test-Path -LiteralPath ($full + '.bak')) -and (-not (Test-Path -LiteralPath $full))) {
+                    return $true
+                }
+            }
         }
     }
     $base = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'

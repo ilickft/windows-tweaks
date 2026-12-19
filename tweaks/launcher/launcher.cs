@@ -1857,11 +1857,99 @@ namespace WindowsTweaks.Launcher
         public const string DefaultIfeoSubKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
         public const string MarkerSubKeyName = "WindowsTweaksDisabled";
 
-        public static readonly HostTarget[] Targets = new HostTarget[]
+        public static readonly string[] TargetExeNames = new string[]
         {
-            new HostTarget("SearchHost.exe", @"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe", "SearchHost.acl"),
-            new HostTarget("StartMenuExperienceHost.exe", @"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe", "StartMenuExperienceHost.acl")
+            "SearchHost.exe",
+            "StartMenuExperienceHost.exe"
         };
+
+        public static string DefaultSystemAppsDir()
+        {
+            return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SystemApps");
+        }
+
+        public static HostTarget[] DiscoverTargets()
+        {
+            return DiscoverTargets(DefaultSystemAppsDir(), true);
+        }
+
+        public static HostTarget[] DiscoverTargets(string systemAppsDir, bool includeRunningProcesses)
+        {
+            List<HostTarget> list = new List<HostTarget>();
+            HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, int> nameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            Action<string> tryAdd = delegate(string candidate)
+            {
+                if (string.IsNullOrWhiteSpace(candidate)) return;
+                string full;
+                try { full = System.IO.Path.GetFullPath(candidate); }
+                catch { return; }
+                if (full.EndsWith(".bak", StringComparison.OrdinalIgnoreCase))
+                {
+                    full = full.Substring(0, full.Length - 4);
+                }
+                if (!File.Exists(full) && !File.Exists(full + ".bak")) return;
+                if (!seenPaths.Add(full)) return;
+
+                string exeName = System.IO.Path.GetFileName(full);
+                int count;
+                nameCounts.TryGetValue(exeName, out count);
+                nameCounts[exeName] = count + 1;
+                string baseName = System.IO.Path.GetFileNameWithoutExtension(exeName);
+                string aclName = count == 0 ? (baseName + ".acl") : (baseName + "_" + (count + 1) + ".acl");
+                list.Add(new HostTarget(exeName, full, aclName));
+            };
+
+            if (!string.IsNullOrEmpty(systemAppsDir) && Directory.Exists(systemAppsDir))
+            {
+                List<string> searchDirs = new List<string>();
+                searchDirs.Add(systemAppsDir);
+                try
+                {
+                    string[] subDirs = Directory.GetDirectories(systemAppsDir);
+                    Array.Sort(subDirs, StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < subDirs.Length; i++) searchDirs.Add(subDirs[i]);
+                }
+                catch { }
+
+                for (int d = 0; d < searchDirs.Count; d++)
+                {
+                    for (int e = 0; e < TargetExeNames.Length; e++)
+                    {
+                        string exePath = System.IO.Path.Combine(searchDirs[d], TargetExeNames[e]);
+                        tryAdd(exePath);
+                    }
+                }
+            }
+
+            if (includeRunningProcesses)
+            {
+                int curSession = Process.GetCurrentProcess().SessionId;
+                for (int e = 0; e < TargetExeNames.Length; e++)
+                {
+                    string procName = System.IO.Path.GetFileNameWithoutExtension(TargetExeNames[e]);
+                    Process[] procs = Process.GetProcessesByName(procName);
+                    for (int j = 0; j < procs.Length; j++)
+                    {
+                        Process p = procs[j];
+                        try
+                        {
+                            if (p.SessionId != curSession) continue;
+                            string exePath = Native.GetProcessExePath((uint)p.Id);
+                            tryAdd(exePath);
+                        }
+                        catch { }
+                        finally
+                        {
+                            try { p.Dispose(); } catch { }
+                        }
+                    }
+                }
+            }
+
+            return list.ToArray();
+        }
 
         public static string BackupDir()
         {
@@ -1883,7 +1971,7 @@ namespace WindowsTweaks.Launcher
 
         public static bool IsDisabled()
         {
-            return IsDisabledInState(Targets, Registry.LocalMachine, DefaultIfeoSubKey);
+            return IsDisabledInState(DiscoverTargets(DefaultSystemAppsDir(), false), Registry.LocalMachine, DefaultIfeoSubKey);
         }
 
         public static bool IsDisabledInState(HostTarget[] targets, RegistryKey ifeoRoot, string ifeoSubKey)
@@ -1903,6 +1991,17 @@ namespace WindowsTweaks.Launcher
                     }
                     catch { }
                 }
+            }
+            for (int e = 0; e < TargetExeNames.Length && ifeoRoot != null; e++)
+            {
+                try
+                {
+                    using (RegistryKey k = ifeoRoot.OpenSubKey(ifeoSubKey + "\\" + TargetExeNames[e] + "\\" + MarkerSubKeyName, false))
+                    {
+                        if (k != null) return true;
+                    }
+                }
+                catch { }
             }
             return false;
         }
@@ -2120,8 +2219,9 @@ namespace WindowsTweaks.Launcher
             {
                 try
                 {
-                    if (arg == "--disable-native-hosts") Disable(Targets, BackupDir(), Registry.LocalMachine, DefaultIfeoSubKey, true);
-                    else if (arg == "--enable-native-hosts") Enable(Targets, BackupDir(), Registry.LocalMachine, DefaultIfeoSubKey, true);
+                    HostTarget[] targets = DiscoverTargets();
+                    if (arg == "--disable-native-hosts") Disable(targets, BackupDir(), Registry.LocalMachine, DefaultIfeoSubKey, true);
+                    else if (arg == "--enable-native-hosts") Enable(targets, BackupDir(), Registry.LocalMachine, DefaultIfeoSubKey, true);
                     return true;
                 }
                 catch { return false; }
@@ -3467,7 +3567,7 @@ namespace WindowsTweaks.Launcher
             {
                 try
                 {
-                    NativeHostsManager.Disable(NativeHostsManager.Targets, NativeHostsManager.BackupDir(), Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
+                    NativeHostsManager.Disable(NativeHostsManager.DiscoverTargets(), NativeHostsManager.BackupDir(), Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
                     return 0;
                 }
                 catch (UnauthorizedAccessException) { return 5; }
@@ -3478,7 +3578,7 @@ namespace WindowsTweaks.Launcher
             {
                 try
                 {
-                    NativeHostsManager.Enable(NativeHostsManager.Targets, NativeHostsManager.BackupDir(), Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
+                    NativeHostsManager.Enable(NativeHostsManager.DiscoverTargets(), NativeHostsManager.BackupDir(), Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
                     return 0;
                 }
                 catch (UnauthorizedAccessException) { return 5; }

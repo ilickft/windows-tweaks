@@ -3,6 +3,11 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.4.1 — Dynamic SystemApps Host Path Discovery
+
+### Changed
+- Replaced hardcoded `C:\Windows\SystemApps\..._cw5n1h2txyewy\...` paths with dynamic discovery (`NativeHostsManager.DiscoverTargets`) scanning `%WINDIR%\SystemApps` subdirectories and active host processes, so `SearchHost.exe` and `StartMenuExperienceHost.exe` are located automatically across different Windows drives, builds, and package hashes.
+
 ## v1.4.0 — Reliable Binary Rename + ACL Backup for SearchHost & StartMenuExperienceHost
 
 ### Changed
