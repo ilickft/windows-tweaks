@@ -123,6 +123,12 @@ namespace WindowsTweaks.Launcher
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        public struct MARGINS
+        {
+            public int L, R, T, B;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         public struct MONITORINFO
         {
             public uint cbSize;
@@ -288,6 +294,20 @@ namespace WindowsTweaks.Launcher
             return IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex).ToInt64() : GetWindowLong32(hWnd, nIndex);
         }
 
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+        private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+        private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        public static long SetWindowLongPtr(IntPtr hWnd, int nIndex, long newValue)
+        {
+            return IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, nIndex, new IntPtr(newValue)).ToInt64() : SetWindowLong32(hWnd, nIndex, (int)newValue);
+        }
+
+        [DllImport("user32.dll")]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
         [DllImport("user32.dll")]
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
@@ -323,6 +343,20 @@ namespace WindowsTweaks.Launcher
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmGetColorizationColor(out uint pcrColorization, [MarshalAs(UnmanagedType.Bool)] out bool pfOpaqueBlend);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
+        public static void StripCaptionButtons(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            long style = GetWindowLongPtr(hwnd, -16);
+            // Strip WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX so Windows 11 draws no title bar close button
+            SetWindowLongPtr(hwnd, -16, style & ~0x00CF0000L);
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0027 /* SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER */);
+            MARGINS m = new MARGINS { L = -1, R = -1, T = -1, B = -1 };
+            DwmExtendFrameIntoClientArea(hwnd, ref m);
+        }
 
         public static uint GetWindowsBuildNumber()
         {
@@ -658,9 +692,26 @@ namespace WindowsTweaks.Launcher
             sb.AppendLine("}");
 
             string tmp = path + ".tmp";
-            File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
+            using (FileStream fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            using (StreamWriter sw = new StreamWriter(fs, new UTF8Encoding(false)))
+            {
+                sw.Write(sb.ToString());
+                sw.Flush();
+                fs.Flush(true);
+            }
+            if (File.Exists(path))
+            {
+                try { File.Replace(tmp, path, null, true); }
+                catch
+                {
+                    File.Delete(path);
+                    File.Move(tmp, path);
+                }
+            }
+            else
+            {
+                File.Move(tmp, path);
+            }
         }
 
         private static void AppendStr(StringBuilder sb, string k, string v, bool comma)
@@ -1252,8 +1303,11 @@ namespace WindowsTweaks.Launcher
                 "</Style>");
         }
 
-        public static Style CreateTextBoxStyle()
+        public static Style CreateTextBoxStyle(bool multiline)
         {
+            string pad = multiline ? "9,7" : "10,6";
+            string align = multiline ? "Stretch" : "Center";
+            string vscroll = multiline ? "Auto" : "Hidden";
             return (Style)XamlReader.Parse(
                 "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
                 "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>" +
@@ -1262,19 +1316,24 @@ namespace WindowsTweaks.Launcher
                 "  <Setter Property='CaretBrush' Value='{DynamicResource TextPrimary}'/>" +
                 "  <Setter Property='BorderBrush' Value='{DynamicResource InputBorder}'/>" +
                 "  <Setter Property='BorderThickness' Value='1,1,1,1.5'/>" +
-                "  <Setter Property='Padding' Value='10,6'/>" +
+                "  <Setter Property='Padding' Value='" + pad + "'/>" +
                 "  <Setter Property='FontSize' Value='13'/>" +
                 "  <Setter Property='Template'>" +
                 "    <Setter.Value>" +
                 "      <ControlTemplate TargetType='TextBox'>" +
                 "        <Border x:Name='Bd' CornerRadius='5' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'>" +
-                "          <ScrollViewer x:Name='PART_ContentHost' Margin='2,0' VerticalAlignment='Center'/>" +
+                "          <ScrollViewer x:Name='PART_ContentHost' Margin='2,0' VerticalAlignment='" + align + "' VerticalScrollBarVisibility='" + vscroll + "'/>" +
                 "        </Border>" +
                 "        <ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Bd' Property='BorderBrush' Value='{DynamicResource AccentBrush}'/></Trigger></ControlTemplate.Triggers>" +
                 "      </ControlTemplate>" +
                 "    </Setter.Value>" +
                 "  </Setter>" +
                 "</Style>");
+        }
+
+        public static Style CreateTextBoxStyle()
+        {
+            return CreateTextBoxStyle(false);
         }
 
         public static Style CreateComboStyle()
@@ -1407,6 +1466,11 @@ namespace WindowsTweaks.Launcher
         private TextBlock _clockDate;
         private TextBlock _cpuText;
         private TextBlock _ramText;
+        private TextBox _noteBox;
+        private TextBlock _notePlaceholder;
+        private TextBlock _noteStatus;
+        private Action<string, bool> _onNoteChanged;
+        private bool _suppressNoteEvents;
         private string _kind = "None";
 
         private ulong _prevIdle, _prevKern, _prevUser;
@@ -1432,7 +1496,34 @@ namespace WindowsTweaks.Launcher
 
         public Border View { get { return _container; } }
 
-        public void Configure(string kind, LauncherConfig cfg, Action closeLauncher)
+        public string CurrentNoteText()
+        {
+            return _noteBox != null ? (_noteBox.Text ?? "") : null;
+        }
+
+        public void SetNoteSaved(bool saved)
+        {
+            if (_noteStatus == null) return;
+            _noteStatus.Text = saved ? "Saved" : "Saving...";
+            _noteStatus.SetResourceReference(TextBlock.ForegroundProperty, saved ? "SuccessBrush" : "TextMuted");
+        }
+
+        public bool OwnsElement(DependencyObject d)
+        {
+            if (_noteBox == null || d == null) return false;
+            DependencyObject cur = d;
+            while (cur != null)
+            {
+                if (object.ReferenceEquals(cur, _noteBox)) return true;
+                DependencyObject parent = null;
+                if (cur is Visual) parent = VisualTreeHelper.GetParent(cur);
+                if (parent == null) parent = LogicalTreeHelper.GetParent(cur);
+                cur = parent;
+            }
+            return false;
+        }
+
+        public void Configure(string kind, LauncherConfig cfg, Action closeLauncher, Action<string, bool> onNoteChanged)
         {
             _kind = kind ?? "None";
             _body.Children.Clear();
@@ -1440,6 +1531,10 @@ namespace WindowsTweaks.Launcher
             _clockDate = null;
             _cpuText = null;
             _ramText = null;
+            _noteBox = null;
+            _notePlaceholder = null;
+            _noteStatus = null;
+            _onNoteChanged = onNoteChanged;
 
             if (string.Equals(_kind, "None", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(_kind))
             {
@@ -1486,10 +1581,68 @@ namespace WindowsTweaks.Launcher
             }
             else if (_kind == "Note")
             {
-                AddHeader("Notes", "\uE70B");
-                TextBlock tb = new TextBlock { Text = cfg.CustomNote ?? "", FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+                Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal };
+                TextBlock ic = new TextBlock { Text = "\uE70B", FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+                ic.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                TextBlock tb = new TextBlock { Text = "Notes", FontSize = 12, FontWeight = FontWeights.SemiBold };
                 tb.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
-                _body.Children.Add(tb);
+                sp.Children.Add(ic);
+                sp.Children.Add(tb);
+                Grid.SetColumn(sp, 0);
+                hdr.Children.Add(sp);
+
+                _noteStatus = new TextBlock { Text = "Saved", FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
+                _noteStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+                Grid.SetColumn(_noteStatus, 1);
+                hdr.Children.Add(_noteStatus);
+                _body.Children.Add(hdr);
+
+                Grid noteWrap = new Grid { Margin = new Thickness(0, 2, 0, 0) };
+                _noteBox = new TextBox
+                {
+                    Style = WinTheme.CreateTextBoxStyle(true),
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    MinHeight = 124,
+                    MaxHeight = 250,
+                    FontSize = 12.5,
+                    VerticalContentAlignment = VerticalAlignment.Top
+                };
+                _notePlaceholder = new TextBlock
+                {
+                    Text = "Write quick notes here...",
+                    FontSize = 12.5,
+                    Margin = new Thickness(12, 8, 12, 8),
+                    IsHitTestVisible = false,
+                    VerticalAlignment = VerticalAlignment.Top
+                };
+                _notePlaceholder.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+
+                _suppressNoteEvents = true;
+                _noteBox.Text = cfg.CustomNote ?? "";
+                _suppressNoteEvents = false;
+                _notePlaceholder.Visibility = string.IsNullOrEmpty(_noteBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+
+                _noteBox.TextChanged += delegate
+                {
+                    _notePlaceholder.Visibility = string.IsNullOrEmpty(_noteBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                    if (_suppressNoteEvents) return;
+                    SetNoteSaved(false);
+                    if (_onNoteChanged != null) _onNoteChanged(_noteBox.Text ?? "", false);
+                };
+                _noteBox.LostKeyboardFocus += delegate
+                {
+                    if (_onNoteChanged != null) _onNoteChanged(_noteBox.Text ?? "", true);
+                };
+
+                noteWrap.Children.Add(_noteBox);
+                noteWrap.Children.Add(_notePlaceholder);
+                _body.Children.Add(noteWrap);
             }
             UpdateTick();
         }
@@ -1695,7 +1848,7 @@ namespace WindowsTweaks.Launcher
             stack.Children.Add(_pinnedBox);
 
             AddSectionLabel(stack, "Notes Widget Text");
-            _noteBox = new TextBox { Text = _cfg.CustomNote ?? "", Style = WinTheme.CreateTextBoxStyle(), AcceptsReturn = true, Height = 64, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+            _noteBox = new TextBox { Text = _cfg.CustomNote ?? "", Style = WinTheme.CreateTextBoxStyle(true), AcceptsReturn = true, Height = 84, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 8) };
             stack.Children.Add(_noteBox);
 
             StackPanel footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
@@ -1828,6 +1981,8 @@ namespace WindowsTweaks.Launcher
         private WidgetPanelHost _leftWidget;
         private WidgetPanelHost _rightWidget;
         private DispatcherTimer _widgetTimer;
+        private DispatcherTimer _noteSaveTimer;
+        private bool _noteDirty;
         private LauncherSettingsWindow _settingsWin;
 
         public CosmicLauncherWindow(string configPath)
@@ -1838,18 +1993,11 @@ namespace WindowsTweaks.Launcher
             Title = "Windows Tweaks - COSMIC Launcher";
             ShowInTaskbar = false;
             Topmost = true;
-            WindowStyle = WindowStyle.SingleBorderWindow;
+            WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.WidthAndHeight;
             ShowActivated = true;
             FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
-
-            WindowChrome wc = new WindowChrome();
-            wc.CaptionHeight = 0;
-            wc.GlassFrameThickness = new Thickness(-1);
-            wc.CornerRadius = new CornerRadius(12);
-            wc.ResizeBorderThickness = new Thickness(0);
-            WindowChrome.SetWindowChrome(this, wc);
 
             WinTheme.Refresh(Application.Current.Resources);
             BuildUi();
@@ -1865,10 +2013,16 @@ namespace WindowsTweaks.Launcher
                 }
             };
 
+            _noteSaveTimer = new DispatcherTimer();
+            _noteSaveTimer.Interval = TimeSpan.FromMilliseconds(350);
+            _noteSaveTimer.Tick += delegate { FlushNoteSave(); };
+
             SourceInitialized += delegate
             {
+                Native.StripCaptionButtons(new WindowInteropHelper(this).Handle);
                 WinTheme.ApplyBackdrop(this, _outerGrid, true);
                 SystemEvents.UserPreferenceChanged += OnThemeChanged;
+                SystemEvents.SessionEnding += OnSessionEnding;
             };
             Deactivated += delegate
             {
@@ -1895,9 +2049,15 @@ namespace WindowsTweaks.Launcher
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     WinTheme.Refresh(Application.Current.Resources);
+                    Native.StripCaptionButtons(new WindowInteropHelper(this).Handle);
                     WinTheme.ApplyBackdrop(this, _outerGrid, true);
                 }));
             }
+        }
+
+        private void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            FlushNoteSave();
         }
 
         private void BuildUi()
@@ -2022,6 +2182,7 @@ namespace WindowsTweaks.Launcher
 
         public void ReloadConfig()
         {
+            FlushNoteSave();
             _cfg = LauncherConfig.LoadOrSeed(_configPath);
             ApplyWidgetConfig();
             if (IsVisible) RefreshResults();
@@ -2029,8 +2190,40 @@ namespace WindowsTweaks.Launcher
 
         private void ApplyWidgetConfig()
         {
-            _leftWidget.Configure(_cfg.LeftWidget, _cfg, HideLauncher);
-            _rightWidget.Configure(_cfg.RightWidget, _cfg, HideLauncher);
+            _leftWidget.Configure(_cfg.LeftWidget, _cfg, HideLauncher, OnNoteEdited);
+            _rightWidget.Configure(_cfg.RightWidget, _cfg, HideLauncher, OnNoteEdited);
+        }
+
+        private void OnNoteEdited(string text, bool flushNow)
+        {
+            _cfg.CustomNote = text ?? "";
+            _noteDirty = true;
+            if (flushNow) FlushNoteSave();
+            else
+            {
+                _noteSaveTimer.Stop();
+                _noteSaveTimer.Start();
+            }
+        }
+
+        private void FlushNoteSave()
+        {
+            if (_noteSaveTimer != null) _noteSaveTimer.Stop();
+            string leftTxt = _leftWidget != null ? _leftWidget.CurrentNoteText() : null;
+            string rightTxt = _rightWidget != null ? _rightWidget.CurrentNoteText() : null;
+            string latest = leftTxt != null ? leftTxt : rightTxt;
+            if (latest != null && !string.Equals(_cfg.CustomNote ?? "", latest, StringComparison.Ordinal))
+            {
+                _cfg.CustomNote = latest;
+                _noteDirty = true;
+            }
+            if (_noteDirty)
+            {
+                LauncherConfig.Save(_configPath, _cfg);
+                _noteDirty = false;
+                if (_leftWidget != null) _leftWidget.SetNoteSaved(true);
+                if (_rightWidget != null) _rightWidget.SetNoteSaved(true);
+            }
         }
 
         public void ToggleLauncher()
@@ -2042,6 +2235,7 @@ namespace WindowsTweaks.Launcher
         public void ShowLauncher()
         {
             _lastShownUtc = DateTime.UtcNow;
+            FlushNoteSave();
             ApplyWidgetConfig();
             _searchBox.Text = "";
             _selectedIndex = 0;
@@ -2062,6 +2256,7 @@ namespace WindowsTweaks.Launcher
 
         public void HideLauncher()
         {
+            FlushNoteSave();
             _widgetTimer.Stop();
             Hide();
             Native.TrimWorkingSet();
@@ -2069,6 +2264,7 @@ namespace WindowsTweaks.Launcher
 
         public void OpenSettings()
         {
+            FlushNoteSave();
             HideLauncher();
             if (_settingsWin != null && _settingsWin.IsVisible)
             {
@@ -2086,7 +2282,10 @@ namespace WindowsTweaks.Launcher
         public void ShutdownCleanly()
         {
             _closingForExit = true;
+            FlushNoteSave();
             _widgetTimer.Stop();
+            SystemEvents.UserPreferenceChanged -= OnThemeChanged;
+            SystemEvents.SessionEnding -= OnSessionEnding;
             if (_settingsWin != null && _settingsWin.IsVisible) _settingsWin.Close();
             Close();
         }
@@ -2402,6 +2601,13 @@ namespace WindowsTweaks.Launcher
             }
         }
 
+        private bool IsEditingWidgetNote(DependencyObject origin)
+        {
+            DependencyObject focus = origin ?? (Keyboard.FocusedElement as DependencyObject);
+            return (_leftWidget != null && _leftWidget.OwnsElement(focus)) ||
+                   (_rightWidget != null && _rightWidget.OwnsElement(focus));
+        }
+
         private void OnLauncherKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Escape)
@@ -2410,7 +2616,8 @@ namespace WindowsTweaks.Launcher
                 HideLauncher();
                 return;
             }
-            if (e.Key == Key.Down)
+            bool editingNote = IsEditingWidgetNote(e.OriginalSource as DependencyObject);
+            if (!editingNote && e.Key == Key.Down)
             {
                 e.Handled = true;
                 if (_displayed.Count > 0)
@@ -2420,7 +2627,7 @@ namespace WindowsTweaks.Launcher
                 }
                 return;
             }
-            if (e.Key == Key.Up)
+            if (!editingNote && e.Key == Key.Up)
             {
                 e.Handled = true;
                 if (_displayed.Count > 0)
@@ -2430,7 +2637,7 @@ namespace WindowsTweaks.Launcher
                 }
                 return;
             }
-            if (e.Key == Key.Enter)
+            if (!editingNote && e.Key == Key.Enter)
             {
                 e.Handled = true;
                 ActivateIndex(_selectedIndex);

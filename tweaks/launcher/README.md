@@ -15,7 +15,7 @@ Replaces the Windows Start Menu solo `Win`-key tap with a fast **Pop!_OS COSMIC-
   - `SystemStats` (live CPU % and RAM usage, sampled only while open)
   - `QuickActions` (Lock PC, Turn Off Display, Task Manager, Windows Settings)
   - `PinnedApps` (customizable quick-launch buttons)
-  - `Note` (quick scratchpad)
+  - `Note` (editable persistent scratchpad saved to `launcher.json` across restarts)
 - **Dynamic Windows 11 Theming:** Uses Windows 11 Acrylic/Mica backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`), rounded corners, Windows Light/Dark mode (`AppsUseLightTheme`), and Windows Accent color with live `UserPreferenceChanged` updates.
 
 ## Shortcuts While Launcher Is Open
