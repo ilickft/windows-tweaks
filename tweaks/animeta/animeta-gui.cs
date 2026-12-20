@@ -1132,7 +1132,8 @@ namespace WindowsTweaks.Animeta
             if (AnimetaIpc.IsDaemonRunning())
             {
                 AnimetaIpc.SignalStop();
-                for (int i = 0; i < 20 && AnimetaIpc.IsDaemonRunning(); i++) Thread.Sleep(50);
+                for (int i = 0; i < 25 && AnimetaIpc.IsDaemonRunning(); i++) Thread.Sleep(50);
+                SystemEffectsGuard.RestoreAll();
             }
             else
             {
@@ -1201,10 +1202,15 @@ namespace WindowsTweaks.Animeta
             bool wantElevated = _adminChk.IsChecked == true;
             SyncStartupRegistration(wantStartup, wantElevated);
 
-            bool wantDisableShadows = (_enabledChk.IsChecked == true) && (_disableShadowsChk.IsChecked == true);
-            if (!wantDisableShadows)
+            bool wantActive = (_enabledChk.IsChecked == true);
+            if (!wantActive)
             {
-                SystemShadowGuard.Restore();
+                SystemEffectsGuard.RestoreAll();
+            }
+            else
+            {
+                if (!(_suppressNativeChk.IsChecked == true)) SystemEffectsGuard.SyncMinAnimate(false);
+                if (!(_disableShadowsChk.IsChecked == true)) SystemEffectsGuard.SyncDropShadow(false);
             }
 
             bool wasRunning = AnimetaIpc.IsDaemonRunning();
@@ -1303,12 +1309,17 @@ namespace WindowsTweaks.Animeta
 
             if (cmd == "--stop")
             {
-                if (!AnimetaIpc.SignalStop()) return 1;
+                if (!AnimetaIpc.SignalStop())
+                {
+                    SystemEffectsGuard.RestoreAll();
+                    return 1;
+                }
                 for (int i = 0; i < 30; i++)
                 {
-                    if (!AnimetaIpc.IsDaemonRunning()) return 0;
+                    if (!AnimetaIpc.IsDaemonRunning()) break;
                     Thread.Sleep(50);
                 }
+                SystemEffectsGuard.RestoreAll();
                 return 0;
             }
 
@@ -1319,7 +1330,7 @@ namespace WindowsTweaks.Animeta
 
             if (cmd == "--restore-system")
             {
-                SystemShadowGuard.Restore();
+                SystemEffectsGuard.RestoreAll();
                 return 0;
             }
 

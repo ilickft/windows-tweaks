@@ -187,6 +187,9 @@ function Start-Daemon {
 function Stop-Daemon {
     $procs = @(Get-AnimetaProcesses)
     if ($procs.Count -eq 0) {
+        if (Test-Path -LiteralPath $ExePath) {
+            try { $null = Invoke-ExeSync -Arguments @('--restore-system') } catch { }
+        }
         Write-Host "animeta is not running." -ForegroundColor Yellow
         return
     }
@@ -204,6 +207,7 @@ function Stop-Daemon {
         if ($res.ExitCode -eq 0) {
             for ($i = 0; $i -lt 30; $i++) {
                 if (@(Get-AnimetaProcesses).Count -eq 0) {
+                    try { $null = Invoke-ExeSync -Arguments @('--restore-system') } catch { }
                     Write-Host "animeta stopped." -ForegroundColor Green
                     return
                 }
@@ -222,6 +226,9 @@ function Stop-Daemon {
         }
     }
     if ($elevatedPids.Count -gt 0) { Stop-ElevatedPids -Pids $elevatedPids }
+    if (Test-Path -LiteralPath $ExePath) {
+        try { $null = Invoke-ExeSync -Arguments @('--restore-system') } catch { }
+    }
     Write-Host "animeta stopped." -ForegroundColor Green
 }
 

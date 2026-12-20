@@ -1549,8 +1549,7 @@ namespace WindowsTweaks.Animeta
                     return true;
                 }
 
-                int forceDis = 1;
-                Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref forceDis, sizeof(int));
+                TransitionGuard.DisableForWindow(hwnd);
 
                 long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
                 HiddenState st = new HiddenState
@@ -1858,8 +1857,6 @@ namespace WindowsTweaks.Animeta
         private Guid _lastDesktopId = Guid.Empty;
         private int _lastDesktopSwitchTick = Environment.TickCount - 5000;
 
-        private bool _savedMinAnimateKnown;
-        private bool _savedMinAnimateValue;
         private bool _highResTimerActive;
 
         public AnimetaEngine(string cfgPath)
@@ -2044,8 +2041,7 @@ namespace WindowsTweaks.Animeta
                     _highResTimerActive = false;
                 }
                 TempWindowHideGuard.RestoreAll();
-                RestoreSystemMinAnimate();
-                SystemShadowGuard.Restore();
+                SystemEffectsGuard.RestoreAll();
                 UninstallWinEvents();
                 TaskbarTracker.Shutdown();
             }
@@ -2054,47 +2050,9 @@ namespace WindowsTweaks.Animeta
 
         private void ApplySystemEffects(AnimetaConfig cfg)
         {
-            ApplySystemMinAnimate(cfg);
             try
             {
-                SystemShadowGuard.Sync(cfg.Enabled && cfg.DisableWindowShadows);
-            }
-            catch { }
-        }
-
-        private void ApplySystemMinAnimate(AnimetaConfig cfg)
-        {
-            try
-            {
-                if (!_savedMinAnimateKnown)
-                {
-                    bool cur;
-                    if (Native.TryGetMinAnimate(out cur))
-                    {
-                        _savedMinAnimateValue = cur;
-                        _savedMinAnimateKnown = true;
-                    }
-                }
-                if (cfg.Enabled && cfg.SuppressNativeMinAnimate)
-                {
-                    Native.SetMinAnimate(false);
-                }
-                else if (_savedMinAnimateKnown)
-                {
-                    Native.SetMinAnimate(_savedMinAnimateValue);
-                }
-            }
-            catch { }
-        }
-
-        private void RestoreSystemMinAnimate()
-        {
-            try
-            {
-                if (_savedMinAnimateKnown)
-                {
-                    Native.SetMinAnimate(_savedMinAnimateValue);
-                }
+                SystemEffectsGuard.Sync(cfg);
             }
             catch { }
         }

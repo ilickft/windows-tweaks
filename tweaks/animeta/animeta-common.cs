@@ -662,7 +662,7 @@ namespace WindowsTweaks.Animeta
             ANIMATIONINFO ai = new ANIMATIONINFO();
             ai.cbSize = (uint)Marshal.SizeOf(typeof(ANIMATIONINFO));
             ai.iMinAnimate = enabled ? 1 : 0;
-            return SystemParametersInfo(SPI_SETANIMATION, ai.cbSize, ref ai, SPIF_SENDCHANGE);
+            return SystemParametersInfo(SPI_SETANIMATION, ai.cbSize, ref ai, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
         }
 
         public static bool TryGetDropShadow(out bool enabled)
@@ -1267,65 +1267,190 @@ namespace WindowsTweaks.Animeta
         }
     }
 
-    internal static class SystemShadowGuard
+    internal static class TransitionGuard
     {
-        private const string StateRegPath = @"Software\WindowsTweaks\Animeta";
-        private const string SavedShadowName = "SavedDropShadow";
-        private const string VisualEffectsDropShadowPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects\DropShadow";
-
-        private static bool _hasSavedInMemory;
-        private static bool _savedShadowValue = true;
-
-        public static void Sync(bool shouldDisable)
+        private static readonly object LockObj = new object();
+        private static readonly HashSet<IntPtr> DisabledHwnds = new HashSet<IntPtr>();
+        private static readonly HashSet<string> SkipClasses = new HashSet<string>(StringComparer.Ordinal)
         {
-            if (shouldDisable)
-            {
-                bool alreadySaved = false;
-                try
-                {
-                    using (RegistryKey k = Registry.CurrentUser.OpenSubKey(StateRegPath, false))
-                    {
-                        if (k != null && k.GetValue(SavedShadowName) != null)
-                        {
-                            _savedShadowValue = Convert.ToInt32(k.GetValue(SavedShadowName)) != 0;
-                            _hasSavedInMemory = true;
-                            alreadySaved = true;
-                        }
-                    }
-                }
-                catch { }
+            "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW",
+            "ForegroundStaging", "TaskListThumbnailWnd", "Windows.UI.Core.CoreWindow",
+            "ApplicationManager_DesktopShellWindow", "AnimetaOverlayWnd", "AnimetaPreviewOverlay"
+        };
 
-                if (!alreadySaved && !_hasSavedInMemory)
-                {
-                    bool cur = true;
-                    if (Native.TryGetDropShadow(out cur))
-                    {
-                        _savedShadowValue = cur;
-                        _hasSavedInMemory = true;
-                        try
-                        {
-                            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(StateRegPath))
-                            {
-                                if (k != null) k.SetValue(SavedShadowName, cur ? 1 : 0, RegistryValueKind.DWord);
-                            }
-                        }
-                        catch { }
-                    }
-                }
-
-                Native.SetDropShadow(false);
-                SetVisualEffectsDropShadow(false);
-            }
-            else
+        public static void DisableForWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return;
+            int val = 1;
+            if (Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref val, sizeof(int)) == 0)
             {
-                Restore();
+                lock (LockObj)
+                {
+                    if (DisabledHwnds.Count > 512)
+                    {
+                        List<IntPtr> dead = new List<IntPtr>();
+                        foreach (IntPtr h in DisabledHwnds) if (!Native.IsWindow(h)) dead.Add(h);
+                        for (int i = 0; i < dead.Count; i++) DisabledHwnds.Remove(dead[i]);
+                    }
+                    DisabledHwnds.Add(hwnd);
+                }
             }
         }
 
-        public static void Restore()
+        public static void RestoreAllWindows()
         {
-            bool targetKnown = _hasSavedInMemory;
-            bool restoreVal = _savedShadowValue;
+            List<IntPtr> tracked;
+            lock (LockObj)
+            {
+                tracked = new List<IntPtr>(DisabledHwnds);
+                DisabledHwnds.Clear();
+            }
+
+            int zero = 0;
+            for (int i = 0; i < tracked.Count; i++)
+            {
+                IntPtr h = tracked[i];
+                if (Native.IsWindow(h))
+                {
+                    try { Native.DwmSetWindowAttribute(h, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref zero, sizeof(int)); }
+                    catch { }
+                }
+            }
+
+            // Also reset any existing visible top-level windows touched in prior sessions
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+                {
+                    if (hwnd == IntPtr.Zero || !Native.IsWindowVisible(hwnd)) return true;
+                    StringBuilder sb = new StringBuilder(64);
+                    Native.GetClassName(hwnd, sb, sb.Capacity);
+                    if (SkipClasses.Contains(sb.ToString())) return true;
+                    long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+                    if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return true;
+                    try { Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref zero, sizeof(int)); }
+                    catch { }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+        }
+    }
+
+    internal static class SystemEffectsGuard
+    {
+        private const string StateRegPath = @"Software\WindowsTweaks\Animeta";
+        private const string SavedMinAnimName = "SavedMinAnimate";
+        private const string SavedShadowName = "SavedDropShadow";
+        private const string WindowMetricsPath = @"Control Panel\Desktop\WindowMetrics";
+        private const string VisualEffectsAnimatePath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects\AnimateMinMax";
+        private const string VisualEffectsShadowPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects\DropShadow";
+
+        private static bool _hasMinAnimInMemory;
+        private static bool _savedMinAnimValue = true;
+        private static bool _hasShadowInMemory;
+        private static bool _savedShadowValue = true;
+
+        public static void Sync(AnimetaConfig cfg)
+        {
+            bool active = (cfg != null && cfg.Enabled);
+            SyncMinAnimate(active && cfg.SuppressNativeMinAnimate);
+            SyncDropShadow(active && cfg.DisableWindowShadows);
+            if (!active)
+            {
+                TransitionGuard.RestoreAllWindows();
+            }
+        }
+
+        public static void SyncMinAnimate(bool shouldDisable)
+        {
+            SyncToggle(
+                shouldDisable,
+                SavedMinAnimName,
+                ref _hasMinAnimInMemory,
+                ref _savedMinAnimValue,
+                Native.TryGetMinAnimate,
+                ApplyMinAnimate);
+        }
+
+        public static void SyncDropShadow(bool shouldDisable)
+        {
+            SyncToggle(
+                shouldDisable,
+                SavedShadowName,
+                ref _hasShadowInMemory,
+                ref _savedShadowValue,
+                Native.TryGetDropShadow,
+                ApplyDropShadow);
+        }
+
+        public static void RestoreAll()
+        {
+            RestoreToggle(SavedMinAnimName, ref _hasMinAnimInMemory, ref _savedMinAnimValue, ApplyMinAnimate);
+            RestoreToggle(SavedShadowName, ref _hasShadowInMemory, ref _savedShadowValue, ApplyDropShadow);
+            TransitionGuard.RestoreAllWindows();
+        }
+
+        private delegate bool TryGetBoolFn(out bool val);
+
+        private static void SyncToggle(
+            bool shouldDisable,
+            string regValueName,
+            ref bool hasInMemory,
+            ref bool savedValue,
+            TryGetBoolFn getter,
+            Action<bool> setter)
+        {
+            if (!shouldDisable)
+            {
+                RestoreToggle(regValueName, ref hasInMemory, ref savedValue, setter);
+                return;
+            }
+
+            bool alreadySaved = false;
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(StateRegPath, false))
+                {
+                    if (k != null && k.GetValue(regValueName) != null)
+                    {
+                        savedValue = Convert.ToInt32(k.GetValue(regValueName)) != 0;
+                        hasInMemory = true;
+                        alreadySaved = true;
+                    }
+                }
+            }
+            catch { }
+
+            if (!alreadySaved && !hasInMemory)
+            {
+                bool cur = true;
+                if (getter(out cur))
+                {
+                    savedValue = cur;
+                    hasInMemory = true;
+                    try
+                    {
+                        using (RegistryKey k = Registry.CurrentUser.CreateSubKey(StateRegPath))
+                        {
+                            if (k != null) k.SetValue(regValueName, cur ? 1 : 0, RegistryValueKind.DWord);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            setter(false);
+        }
+
+        private static void RestoreToggle(
+            string regValueName,
+            ref bool hasInMemory,
+            ref bool savedValue,
+            Action<bool> setter)
+        {
+            bool targetKnown = hasInMemory;
+            bool restoreVal = savedValue;
 
             try
             {
@@ -1333,12 +1458,12 @@ namespace WindowsTweaks.Animeta
                 {
                     if (k != null)
                     {
-                        object v = k.GetValue(SavedShadowName);
+                        object v = k.GetValue(regValueName);
                         if (v != null)
                         {
                             restoreVal = Convert.ToInt32(v) != 0;
                             targetKnown = true;
-                            k.DeleteValue(SavedShadowName, false);
+                            k.DeleteValue(regValueName, false);
                         }
                     }
                 }
@@ -1347,17 +1472,36 @@ namespace WindowsTweaks.Animeta
 
             if (targetKnown)
             {
-                Native.SetDropShadow(restoreVal);
-                SetVisualEffectsDropShadow(restoreVal);
-                _hasSavedInMemory = false;
+                setter(restoreVal);
+                hasInMemory = false;
             }
         }
 
-        private static void SetVisualEffectsDropShadow(bool enabled)
+        private static void ApplyMinAnimate(bool enabled)
+        {
+            Native.SetMinAnimate(enabled);
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(WindowMetricsPath))
+                {
+                    if (k != null) k.SetValue("MinAnimate", enabled ? "1" : "0", RegistryValueKind.String);
+                }
+            }
+            catch { }
+            SetVisualEffectDefaultApplied(VisualEffectsAnimatePath, enabled);
+        }
+
+        private static void ApplyDropShadow(bool enabled)
+        {
+            Native.SetDropShadow(enabled);
+            SetVisualEffectDefaultApplied(VisualEffectsShadowPath, enabled);
+        }
+
+        private static void SetVisualEffectDefaultApplied(string regPath, bool enabled)
         {
             try
             {
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(VisualEffectsDropShadowPath))
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(regPath))
                 {
                     if (k != null) k.SetValue("DefaultApplied", enabled ? 1 : 0, RegistryValueKind.DWord);
                 }
