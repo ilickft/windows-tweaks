@@ -3,6 +3,15 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.12.1 — Fix Taskbar Icons Disappearing While Animeta Is Enabled
+
+### Fixed
+- **Taskbar Buttons & Content Blank/Hidden During Animations (`animeta`)**:
+  - Removed the `IApplicationView.SetCloak(1, 2)` (`DWM_CLOAKED_SHELL`) fallback from `ShellCloaker.TryCloak` in `animeta-common.cs`, preventing Windows Explorer from hiding taskbar app buttons as shell-cloaked during window animations.
+  - Added strict `WS_CHILD` / `GA_ROOT` checks, caption/sizing-frame requirements (`IsFastOpenCandidate`), Windows 11 taskbar/XAML class exclusions (`Windows.UI.Composition.DesktopWindowContentBridge`, `Windows.UI.Input.InputSite.WindowClass`, `DesktopWindowXamlSource`, `MSTaskListWClass`, `Xaml_WindowedPopupClass`, `TopLevelWindowForOverflowXamlIsland`, etc.), and `explorer.exe` non-folder filtering (`CabinetWClass` / `ExploreWClass` only) across `WindowFilter`, `TempWindowHideGuard`, and `TransitionGuard`.
+  - Bounded `GenieRenderer` overlay surfaces to the inner taskbar edge (`iconRect.Top + 8` on bottom taskbar) and clamped `SpringPop` / `Shred` / `Shatter` / `Vaporize` surfaces strictly inside `rcWork` (`AnimMath.ClampWorkBounds`) so `AnimetaOverlayWnd` never covers taskbar icons or spans full `rcMonitor`.
+  - Guarded `TaskbarTracker` UIA refreshes with `450 ms` debouncing, oversized container rejection (`<= 400x200`), and COM cleanup for `WScript.Shell`.
+
 ## v1.12.0 — Panic Mode Confirmation Prompt, Admin Restore & Bug Fixes
 
 ### Added

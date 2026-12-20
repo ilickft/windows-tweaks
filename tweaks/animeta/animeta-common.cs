@@ -1228,6 +1228,7 @@ namespace WindowsTweaks.Animeta
         public static bool TryCloak(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return false;
+            if (TransitionGuard.IsProtectedShellWindow(hwnd)) return false;
 
             int cloakVal = 1;
             if (Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_CLOAK, ref cloakVal, sizeof(int)) == 0)
@@ -1237,33 +1238,7 @@ namespace WindowsTweaks.Animeta
                     return true;
             }
 
-            try
-            {
-                Native.IApplicationViewCollection col = GetCollection();
-                if (col == null) return false;
-                Native.IApplicationView view;
-                if (col.GetViewForHwnd(hwnd, out view) == 0 && view != null)
-                {
-                    try
-                    {
-                        view.SetCloak(1, 2);
-                        int check = 0;
-                        if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out check, sizeof(int)) == 0 && check != 0)
-                            return true;
-                        view.SetCloak(1, 1);
-                        if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out check, sizeof(int)) == 0 && check != 0)
-                            return true;
-                    }
-                    finally
-                    {
-                        Marshal.ReleaseComObject(view);
-                    }
-                }
-            }
-            catch
-            {
-                _viewCol = null;
-            }
+            // Never fall back to IApplicationView.SetCloak(1, 2) (DWM_CLOAKED_SHELL), which removes taskbar buttons
             return false;
         }
 
@@ -1307,12 +1282,52 @@ namespace WindowsTweaks.Animeta
         {
             "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW",
             "ForegroundStaging", "TaskListThumbnailWnd", "Windows.UI.Core.CoreWindow",
-            "ApplicationManager_DesktopShellWindow", "AnimetaOverlayWnd", "AnimetaPreviewOverlay"
+            "ApplicationManager_DesktopShellWindow", "AnimetaOverlayWnd", "AnimetaPreviewOverlay",
+            "Windows.UI.Composition.DesktopWindowContentBridge",
+            "Windows.UI.Input.InputSite.WindowClass",
+            "DesktopWindowXamlSource",
+            "XamlExplorerHostIslandWindow",
+            "Xaml_WindowedPopupClass",
+            "TopLevelWindowForOverflowXamlIsland",
+            "Shell_InputSwitchTopLevelWindow",
+            "MSTaskListWClass", "MSTaskSwWClass", "ReBarWindow32", "TrayNotifyWnd",
+            "LivePreview", "TaskSwitcherWnd", "ThumbnailDeviceHelperWnd", "ControlCenterWindow"
         };
+
+        public static bool IsProtectedShellWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return true;
+            long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
+            if ((style & Native.WS_CHILD) != 0) return true;
+            IntPtr root = Native.GetAncestor(hwnd, Native.GA_ROOT);
+            if (root != IntPtr.Zero && root != hwnd) return true;
+
+            StringBuilder sb = new StringBuilder(96);
+            Native.GetClassName(hwnd, sb, sb.Capacity);
+            string cls = sb.ToString();
+            if (SkipClasses.Contains(cls)) return true;
+
+            uint pid = 0;
+            Native.GetWindowThreadProcessId(hwnd, out pid);
+            if (pid != 0)
+            {
+                string exePath = Native.GetProcessExePath(pid);
+                if (!string.IsNullOrEmpty(exePath) &&
+                    string.Equals(Path.GetFileName(exePath), "explorer.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(cls, "CabinetWClass", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(cls, "ExploreWClass", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
 
         public static void DisableForWindow(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return;
+            if (IsProtectedShellWindow(hwnd)) return;
             int val = 1;
             if (Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref val, sizeof(int)) == 0)
             {

@@ -22,6 +22,7 @@ namespace WindowsTweaks.Animeta
         public string Aumid = "";
         public Native.RECT FrameRect;
         public Native.RECT MonitorRect;
+        public Native.RECT WorkRect;
         public IntPtr MonitorHandle;
     }
 
@@ -56,7 +57,9 @@ namespace WindowsTweaks.Animeta
         private static HashSet<string> _pinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static HashSet<string> _pinnedAumids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static int _lastFavoritesChanges = int.MinValue;
+        private static bool _pinnedCacheValid;
         private static int _lastUiaRefreshTick;
+        private static int _lastUiaRequestTick;
 
         private static readonly AutoResetEvent _wake = new AutoResetEvent(false);
         private static volatile bool _stopping;
@@ -92,6 +95,9 @@ namespace WindowsTweaks.Animeta
         public static void RequestRefresh()
         {
             EnsureStarted();
+            int now = Environment.TickCount;
+            if (unchecked(now - _lastUiaRequestTick) < 450) return;
+            _lastUiaRequestTick = now;
             try { _wake.Set(); } catch { }
         }
 
@@ -325,7 +331,7 @@ namespace WindowsTweaks.Animeta
                         if (chObj is int) changes = (int)chObj;
                         lock (SyncLock)
                         {
-                            if (changes != 0 && changes == _lastFavoritesChanges && (_pinnedNames.Count > 0 || _pinnedAumids.Count > 0))
+                            if (_pinnedCacheValid && changes == _lastFavoritesChanges)
                                 return;
                         }
                     }
@@ -420,6 +426,7 @@ namespace WindowsTweaks.Animeta
                         _pinnedPaths = paths;
                         _pinnedAumids = aumids;
                         _lastFavoritesChanges = changes;
+                        _pinnedCacheValid = true;
                     }
                 }
             }
@@ -428,16 +435,23 @@ namespace WindowsTweaks.Animeta
 
         private static string ResolveShortcutTarget(string lnkPath)
         {
+            object sh = null;
+            object sc = null;
             try
             {
                 Type shType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shType == null) return "";
-                object sh = Activator.CreateInstance(shType);
-                object sc = shType.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { lnkPath });
+                sh = Activator.CreateInstance(shType);
+                sc = shType.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { lnkPath });
                 string tp = (string)sc.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, sc, null);
                 return tp ?? "";
             }
             catch { return ""; }
+            finally
+            {
+                if (sc != null && Marshal.IsComObject(sc)) { try { Marshal.ReleaseComObject(sc); } catch { } }
+                if (sh != null && Marshal.IsComObject(sh)) { try { Marshal.ReleaseComObject(sh); } catch { } }
+            }
         }
 
         private static void RefreshTaskbarButtons()
@@ -501,7 +515,7 @@ namespace WindowsTweaks.Animeta
                             if (!isAppBtn) continue;
 
                             Rect r = info.BoundingRectangle;
-                            if (r.IsEmpty || r.Width <= 2 || r.Height <= 2 || double.IsNaN(r.Left) || double.IsInfinity(r.Left))
+                            if (r.IsEmpty || r.Width <= 2 || r.Height <= 2 || r.Width > 400 || r.Height > 200 || double.IsNaN(r.Left) || double.IsInfinity(r.Left))
                                 continue;
 
                             string appId = autoId.StartsWith("Appid:", StringComparison.OrdinalIgnoreCase)
@@ -555,7 +569,24 @@ namespace WindowsTweaks.Animeta
             "NotifyIconOverflowWindow",
             "MultitaskingViewFrame",
             "EdgeUiInputTopWndClass",
+            "EdgeUiInputWndClass",
             "ImmersiveLauncher",
+            "ImmersiveSwitchList",
+            "Windows.UI.Composition.DesktopWindowContentBridge",
+            "Windows.UI.Input.InputSite.WindowClass",
+            "DesktopWindowXamlSource",
+            "Xaml_WindowedPopupClass",
+            "TopLevelWindowForOverflowXamlIsland",
+            "Shell_InputSwitchTopLevelWindow",
+            "MSTaskListWClass",
+            "MSTaskSwWClass",
+            "ReBarWindow32",
+            "TrayNotifyWnd",
+            "LivePreview",
+            "TaskSwitcherWnd",
+            "ThumbnailDeviceHelperWnd",
+            "ControlCenterWindow",
+            "SysShadow",
             "#32768",
             "tooltips_class32",
             "AnimetaOverlayWnd",
@@ -570,6 +601,17 @@ namespace WindowsTweaks.Animeta
             "CryENGINE",
             "RiotWindowClass"
         };
+
+        private static bool IsExplorerNonFolderWindow(uint pid, string cls)
+        {
+            if (pid == 0) return false;
+            string exePath = Native.GetProcessExePath(pid);
+            if (string.IsNullOrEmpty(exePath)) return false;
+            if (!string.Equals(Path.GetFileName(exePath), "explorer.exe", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return !string.Equals(cls, "CabinetWClass", StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(cls, "ExploreWClass", StringComparison.OrdinalIgnoreCase);
+        }
 
         private static bool IsIgnoredClass(string cls)
         {
@@ -607,6 +649,8 @@ namespace WindowsTweaks.Animeta
             if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return false;
             long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
             if ((style & Native.WS_CHILD) != 0) return false;
+            IntPtr root = Native.GetAncestor(hwnd, Native.GA_ROOT);
+            if (root != IntPtr.Zero && root != hwnd) return false;
 
             long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
             if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
@@ -617,10 +661,10 @@ namespace WindowsTweaks.Animeta
             if (selfPid != 0 && pid == selfPid) return false;
             if (IsExcludedPid(pid, cfg)) return false;
 
-            StringBuilder clsSb = new StringBuilder(64);
+            StringBuilder clsSb = new StringBuilder(96);
             Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
             string cls = clsSb.ToString();
-            if (IsIgnoredClass(cls)) return false;
+            if (IsIgnoredClass(cls) || IsExplorerNonFolderWindow(pid, cls)) return false;
 
             if (IsFullscreenContext(hwnd, cfg)) return false;
 
@@ -633,15 +677,25 @@ namespace WindowsTweaks.Animeta
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return false;
             if (hwnd == Native.GetShellWindow()) return false;
 
+            long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
+            if ((style & Native.WS_CHILD) != 0) return false;
+            IntPtr root = Native.GetAncestor(hwnd, Native.GA_ROOT);
+            if (root != IntPtr.Zero && root != hwnd) return false;
+
             uint pid = 0;
             Native.GetWindowThreadProcessId(hwnd, out pid);
             if (selfPid != 0 && pid == selfPid) return false;
             if (IsExcludedPid(pid, cfg)) return false;
 
-            StringBuilder clsSb = new StringBuilder(64);
+            StringBuilder clsSb = new StringBuilder(96);
             Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
             string cls = clsSb.ToString();
-            if (IsIgnoredClass(cls)) return false;
+            if (IsIgnoredClass(cls) || IsExplorerNonFolderWindow(pid, cls)) return false;
+
+            if (((style & Native.WS_CAPTION) != Native.WS_CAPTION) &&
+                ((style & Native.WS_THICKFRAME) == 0) &&
+                cls != "ApplicationFrameWindow")
+                return false;
 
             long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
             if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
@@ -668,17 +722,19 @@ namespace WindowsTweaks.Animeta
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return false;
             if (hwnd == Native.GetShellWindow()) return false;
 
-            if (selfPid != 0)
-            {
-                uint pid;
-                Native.GetWindowThreadProcessId(hwnd, out pid);
-                if (pid == selfPid) return false;
-            }
+            long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
+            if ((style & Native.WS_CHILD) != 0) return false;
+            IntPtr root = Native.GetAncestor(hwnd, Native.GA_ROOT);
+            if (root != IntPtr.Zero && root != hwnd) return false;
 
-            StringBuilder clsSb = new StringBuilder(64);
+            uint pid = 0;
+            Native.GetWindowThreadProcessId(hwnd, out pid);
+            if (selfPid != 0 && pid == selfPid) return false;
+
+            StringBuilder clsSb = new StringBuilder(96);
             Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
             string cls = clsSb.ToString();
-            if (IsIgnoredClass(cls)) return false;
+            if (IsIgnoredClass(cls) || IsExplorerNonFolderWindow(pid, cls)) return false;
 
             long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
             if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
@@ -825,8 +881,12 @@ namespace WindowsTweaks.Animeta
             Native.MONITORINFO mi = new Native.MONITORINFO();
             mi.cbSize = (uint)Marshal.SizeOf(typeof(Native.MONITORINFO));
             Native.RECT monRect = frame;
+            Native.RECT workRect = frame;
             if (hMon != IntPtr.Zero && Native.GetMonitorInfo(hMon, ref mi))
+            {
                 monRect = mi.rcMonitor;
+                workRect = mi.rcWork;
+            }
 
             return new WindowMeta
             {
@@ -839,6 +899,7 @@ namespace WindowsTweaks.Animeta
                 Aumid = Native.GetWindowAumid(hwnd),
                 FrameRect = frame,
                 MonitorRect = monRect,
+                WorkRect = workRect,
                 MonitorHandle = hMon
             };
         }
@@ -1069,6 +1130,24 @@ namespace WindowsTweaks.Animeta
             t = Clamp01(t);
             return t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.Pow(-2.0 * t + 2.0, 3.0) / 2.0;
         }
+        public static void ClampWorkBounds(WindowSnapshot snap, Native.RECT monitorRect, int left, int top, int right, int bottom, out Native.RECT surfaceRect)
+        {
+            Native.RECT work = (snap != null && snap.Meta != null && snap.Meta.WorkRect.Width > 0) ? snap.Meta.WorkRect : monitorRect;
+            if (work.Width > 0 && work.Height > 0)
+            {
+                left = Math.Max(work.Left, left);
+                top = Math.Max(work.Top + 1, top);
+                right = Math.Min(work.Right, right);
+                bottom = Math.Min(work.Bottom, bottom);
+            }
+            surfaceRect = new Native.RECT
+            {
+                Left = left,
+                Top = top,
+                Right = Math.Max(left + 32, right),
+                Bottom = Math.Max(top + 32, bottom)
+            };
+        }
     }
 
     internal unsafe interface IFrameRenderer
@@ -1105,10 +1184,39 @@ namespace WindowsTweaks.Animeta
         public void ComputeBounds(WindowSnapshot snap, Native.RECT iconRect, Native.RECT monitorRect, out Native.RECT surfaceRect)
         {
             Native.RECT w = snap.Meta.FrameRect;
+            Edge edge = GetDockEdge(w, iconRect);
+
             int left = Math.Min(w.Left, iconRect.Left) - 8;
             int top = Math.Min(w.Top, iconRect.Top) - 8;
             int right = Math.Max(w.Right, iconRect.Right) + 8;
             int bottom = Math.Max(w.Bottom, iconRect.Bottom) + 8;
+
+            // Never span over the taskbar app buttons or cover full rcMonitor (prevents taskbar occlusion / flicker)
+            if (monitorRect.Width > 0 && monitorRect.Height > 0)
+            {
+                if (edge == Edge.Bottom)
+                {
+                    bottom = Math.Min(monitorRect.Bottom - 2, Math.Max(w.Bottom + 4, iconRect.Top + 8));
+                    top = Math.Max(monitorRect.Top + 1, top);
+                }
+                else if (edge == Edge.Top)
+                {
+                    top = Math.Max(monitorRect.Top + 2, Math.Min(w.Top - 4, iconRect.Bottom - 8));
+                    bottom = Math.Min(monitorRect.Bottom - 1, bottom);
+                }
+                else if (edge == Edge.Left)
+                {
+                    left = Math.Max(monitorRect.Left + 2, Math.Min(w.Left - 4, iconRect.Right - 8));
+                    right = Math.Min(monitorRect.Right - 1, right);
+                }
+                else
+                {
+                    right = Math.Min(monitorRect.Right - 2, Math.Max(w.Right + 4, iconRect.Left + 8));
+                    left = Math.Max(monitorRect.Left + 1, left);
+                }
+                if (right < left + 32) right = left + 32;
+                if (bottom < top + 32) bottom = top + 32;
+            }
             surfaceRect = new Native.RECT { Left = left, Top = top, Right = right, Bottom = bottom };
         }
 
@@ -1269,13 +1377,7 @@ namespace WindowsTweaks.Animeta
             Native.RECT w = snap.Meta.FrameRect;
             int padX = Math.Max(24, w.Width / 16);
             int padY = Math.Max(24, w.Height / 16);
-            surfaceRect = new Native.RECT
-            {
-                Left = w.Left - padX,
-                Top = w.Top - padY,
-                Right = w.Right + padX,
-                Bottom = w.Bottom + padY
-            };
+            AnimMath.ClampWorkBounds(snap, monitorRect, w.Left - padX, w.Top - padY, w.Right + padX, w.Bottom + padY, out surfaceRect);
         }
 
         public void RenderFrame(WindowSnapshot snap, Native.RECT iconRect, Native.RECT surfaceRect, double t, AnimetaConfig cfg, uint* dst, int dstW, int dstH)
@@ -1335,13 +1437,7 @@ namespace WindowsTweaks.Animeta
         {
             Native.RECT w = snap.Meta.FrameRect;
             int dropExtra = Math.Min(360, Math.Max(140, (int)(w.Height * 0.65)));
-            surfaceRect = new Native.RECT
-            {
-                Left = w.Left - 24,
-                Top = w.Top - 16,
-                Right = w.Right + 24,
-                Bottom = Math.Min(monitorRect.Bottom + 40, w.Bottom + dropExtra)
-            };
+            AnimMath.ClampWorkBounds(snap, monitorRect, w.Left - 24, w.Top - 16, w.Right + 24, w.Bottom + dropExtra, out surfaceRect);
         }
 
         public void RenderFrame(WindowSnapshot snap, Native.RECT iconRect, Native.RECT surfaceRect, double t, AnimetaConfig cfg, uint* dst, int dstW, int dstH)
@@ -1436,13 +1532,7 @@ namespace WindowsTweaks.Animeta
         public void ComputeBounds(WindowSnapshot snap, Native.RECT iconRect, Native.RECT monitorRect, out Native.RECT surfaceRect)
         {
             Native.RECT w = snap.Meta.FrameRect;
-            surfaceRect = new Native.RECT
-            {
-                Left = w.Left - 80,
-                Top = w.Top - 60,
-                Right = w.Right + 80,
-                Bottom = Math.Min(monitorRect.Bottom + 40, w.Bottom + 160)
-            };
+            AnimMath.ClampWorkBounds(snap, monitorRect, w.Left - 80, w.Top - 60, w.Right + 80, w.Bottom + 160, out surfaceRect);
         }
 
         public void RenderFrame(WindowSnapshot snap, Native.RECT iconRect, Native.RECT surfaceRect, double t, AnimetaConfig cfg, uint* dst, int dstW, int dstH)
@@ -1523,13 +1613,7 @@ namespace WindowsTweaks.Animeta
         public void ComputeBounds(WindowSnapshot snap, Native.RECT iconRect, Native.RECT monitorRect, out Native.RECT surfaceRect)
         {
             Native.RECT w = snap.Meta.FrameRect;
-            surfaceRect = new Native.RECT
-            {
-                Left = w.Left - 36,
-                Top = w.Top - 16,
-                Right = w.Right + 36,
-                Bottom = w.Bottom + 16
-            };
+            AnimMath.ClampWorkBounds(snap, monitorRect, w.Left - 36, w.Top - 16, w.Right + 36, w.Bottom + 16, out surfaceRect);
         }
 
         public void RenderFrame(WindowSnapshot snap, Native.RECT iconRect, Native.RECT surfaceRect, double t, AnimetaConfig cfg, uint* dst, int dstW, int dstH)
@@ -1674,7 +1758,7 @@ namespace WindowsTweaks.Animeta
 
         public static bool TryHide(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return false;
+            if (TransitionGuard.IsProtectedShellWindow(hwnd)) return false;
             lock (GuardLock)
             {
                 HiddenState existing;
@@ -2928,7 +3012,8 @@ namespace WindowsTweaks.Animeta
                     ExeName = "PreviewApp.exe",
                     Title = "Animeta Demo Window",
                     FrameRect = frameRect,
-                    MonitorRect = monRect
+                    MonitorRect = monRect,
+                    WorkRect = monRect
                 }
             };
         }
