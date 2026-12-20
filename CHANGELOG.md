@@ -3,6 +3,19 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.11.0 — Animeta 400ms Default Speed, Bounded Sliders & Custom Speed Support
+
+### Changed
+- **Animeta Default & Slider Limits (`animeta`)**:
+  - Updated default animation duration from previous presets to **`400 ms`** across all four animation slots (`Open`, `Minimize`, `Close`, and `Destroy`) and the GUI Live Preview stage.
+  - Bounded GUI duration sliders strictly to **`300–600 ms`** (`UiMinDurationMs = 300`, `UiMaxDurationMs = 600`).
+
+### Added
+- **CLI Speed Control & Custom Manual Speed Preservation (`animeta`)**:
+  - Added `animeta speed <ms|default> [all|open|minimize|close|destroy]` (and `animeta.exe --speed ...`) supporting custom values from **`20–5000 ms`** outside the GUI slider range and live-reloading any running engine.
+  - Preserved out-of-range custom values (`< 300 ms` or `> 600 ms`) set via CLI or manual `animeta.json` edits when opening or saving unrelated settings in the Settings GUI (labeled as `Xms (custom)` until that slider is moved or `Reset Defaults` is clicked), including preserving custom `closeDurationMs` unless the Minimize & Close slider is explicitly modified.
+  - Included per-slot millisecond values (`openMs=...;minMs=...;closeMs=...;destroyMs=...`) in `animeta.exe --status`.
+
 ## v1.10.0 — Animeta Window Animations Tweak & Workspace Drag-Follow
 
 ### Added

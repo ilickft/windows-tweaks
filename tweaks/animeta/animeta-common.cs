@@ -786,10 +786,16 @@ namespace WindowsTweaks.Animeta
         public string CloseTaskbarAnimation = "Genie";
         public string CloseDestroyAnimation = "Shred";
 
-        public int OpenDurationMs = 260;
-        public int MinimizeDurationMs = 250;
-        public int CloseDurationMs = 250;
-        public int DestroyDurationMs = 240;
+        public const int DefaultDurationMs = 400;
+        public const int UiMinDurationMs = 300;
+        public const int UiMaxDurationMs = 600;
+        public const int CustomMinDurationMs = 20;
+        public const int CustomMaxDurationMs = 5000;
+
+        public int OpenDurationMs = DefaultDurationMs;
+        public int MinimizeDurationMs = DefaultDurationMs;
+        public int CloseDurationMs = DefaultDurationMs;
+        public int DestroyDurationMs = DefaultDurationMs;
 
         public int GenieCurveStrength = 82;
         public int ShredStrips = 22;
@@ -870,10 +876,10 @@ namespace WindowsTweaks.Animeta
                 cfg.CloseTaskbarAnimation = AnimationCatalog.Normalize(GetStr(map, "closeTaskbarAnimation", cfg.CloseTaskbarAnimation), AnimationCatalog.CloseTaskbarPresets, "Genie");
                 cfg.CloseDestroyAnimation = AnimationCatalog.Normalize(GetStr(map, "closeDestroyAnimation", cfg.CloseDestroyAnimation), AnimationCatalog.CloseDestroyPresets, "Shred");
 
-                cfg.OpenDurationMs = Clamp(GetInt(map, "openDurationMs", cfg.OpenDurationMs), 100, 700);
-                cfg.MinimizeDurationMs = Clamp(GetInt(map, "minimizeDurationMs", cfg.MinimizeDurationMs), 100, 700);
-                cfg.CloseDurationMs = Clamp(GetInt(map, "closeDurationMs", cfg.CloseDurationMs), 100, 700);
-                cfg.DestroyDurationMs = Clamp(GetInt(map, "destroyDurationMs", cfg.DestroyDurationMs), 100, 600);
+                cfg.OpenDurationMs = ClampCustomDuration(GetInt(map, "openDurationMs", cfg.OpenDurationMs));
+                cfg.MinimizeDurationMs = ClampCustomDuration(GetInt(map, "minimizeDurationMs", cfg.MinimizeDurationMs));
+                cfg.CloseDurationMs = ClampCustomDuration(GetInt(map, "closeDurationMs", cfg.CloseDurationMs));
+                cfg.DestroyDurationMs = ClampCustomDuration(GetInt(map, "destroyDurationMs", cfg.DestroyDurationMs));
 
                 cfg.GenieCurveStrength = Clamp(GetInt(map, "genieCurveStrength", cfg.GenieCurveStrength), 20, 100);
                 cfg.ShredStrips = Clamp(GetInt(map, "shredStrips", cfg.ShredStrips), 8, 48);
@@ -946,6 +952,11 @@ namespace WindowsTweaks.Animeta
         private static string EscapeJson(string s)
         {
             return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+        }
+
+        public static int ClampCustomDuration(int ms)
+        {
+            return Clamp(ms, CustomMinDurationMs, CustomMaxDurationMs);
         }
 
         private static int Clamp(int v, int min, int max)

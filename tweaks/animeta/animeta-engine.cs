@@ -1895,7 +1895,7 @@ namespace WindowsTweaks.Animeta
         public bool Step(long nowTimestamp)
         {
             double elapsedMs = (nowTimestamp - StartTimestamp) * 1000.0 / Stopwatch.Frequency;
-            double t = AnimMath.Clamp01(elapsedMs / Math.Max(60.0, DurationMs));
+            double t = AnimMath.Clamp01(elapsedMs / Math.Max(20.0, DurationMs));
 
             uint* pBuf = (uint*)_bitsPtr.ToPointer();
             int total = _bufW * _bufH;

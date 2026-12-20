@@ -16,16 +16,20 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('gui', 'settings', 'start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'preview', 'update', 'config', 'help', '')]
+    [ValidateSet('gui', 'settings', 'start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'preview', 'speed', 'duration', 'update', 'config', 'help', '')]
     [string]$Action = '',
 
     [Parameter(Position = 1)]
     [string]$Arg = 'open',
 
+    [Parameter(Position = 2)]
+    [string]$Arg2 = '',
+
     [switch]$Elevated
 )
 
 $ErrorActionPreference = 'Stop'
+$HasArg = $PSBoundParameters.ContainsKey('Arg')
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $FolderName = Split-Path -Leaf $ScriptDir
@@ -295,6 +299,26 @@ function Uninstall-Startup {
     Write-Host "Uninstalled animeta startup entries." -ForegroundColor Green
 }
 
+function Set-AnimetaSpeed {
+    if (-not $HasArg -or [string]::IsNullOrWhiteSpace($Arg)) {
+        Write-Host "Usage: animeta speed <ms|default> [all|open|minimize|close|destroy]" -ForegroundColor Yellow
+        exit 2
+    }
+    $null = Invoke-Build
+    $cmdArgs = @('--speed', $Arg)
+    if (-not [string]::IsNullOrWhiteSpace($Arg2)) {
+        $cmdArgs += $Arg2
+    }
+    $cmdArgs += $ConfigPath
+    $res = Invoke-ExeSync -Arguments $cmdArgs
+    if (-not [string]::IsNullOrWhiteSpace($res.Output)) {
+        Write-Host $res.Output.TrimEnd()
+    }
+    if ($res.ExitCode -ne 0) {
+        exit $res.ExitCode
+    }
+}
+
 function Show-Help {
     Write-Host @"
 animeta - Linux-style animated window open, minimize, taskbar close & unique destroy effects
@@ -313,6 +337,7 @@ Commands:
   animeta restart [-Elevated]
   animeta status
   animeta preview [open|minimize|close|destroy]
+  animeta speed <ms|default> [all|open|minimize|close|destroy]  Set animation duration (UI 300-600ms; custom 20-5000ms)
   animeta reload          Reload config\animeta.json
   animeta build           Compile animeta.exe
   animeta install [-Elevated]
@@ -344,6 +369,8 @@ switch ($Action.ToLowerInvariant()) {
         $null = Invoke-Build
         Start-Process -FilePath $ExePath -ArgumentList @('--preview', $Arg, "`"$ConfigPath`"")
     }
+    'speed' { Set-AnimetaSpeed }
+    'duration' { Set-AnimetaSpeed }
     'install' { Install-Startup; Start-Daemon }
     'uninstall' { Uninstall-Startup }
     'config' { Write-Host "Config path: $ConfigPath" -ForegroundColor Cyan }

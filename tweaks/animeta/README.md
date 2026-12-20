@@ -16,7 +16,7 @@ Lightweight, `0%` idle CPU Windows 11 window animation engine + friendly Windows
 Non-technical users can simply double-click **`animeta.exe`** or run `animeta` to open the Windows 11 Settings GUI featuring:
 - Interactive miniature **Live Preview Stage** + **Test on Screen** button
 - One-click **Start / Stop Engine** and **Run at Windows startup** toggles
-- Dropdowns for Open, Minimize, Taskbar Close, and Destroy animations + duration/curve/slice sliders
+- Dropdowns for Open, Minimize, Taskbar Close, and Destroy animations + duration (`300–600ms` slider range, `400ms` default; custom `20–5000ms` preserved via CLI or JSON), curve, and slice sliders
 - **Run as Administrator** option to animate elevated apps (Task Manager, Admin Terminal, etc.)
 - **Disable Windows window shadows** while Animeta is active (enabled by default, toggleable in GUI; automatically restored on disable/stop/uninstall)
 - Excluded apps list (includes Roblox, Unity/Unreal/GLFW/DXGI game classes by default) & unpainted launch-frame / fullscreen game skip
@@ -29,6 +29,8 @@ animeta stop               # Stop background engine & restore Windows animations
 animeta restart            # Rebuild if changed & restart
 animeta status             # Show PID, CPU, RAM, and active presets
 animeta preview destroy    # Trigger a quick standalone overlay preview
+animeta speed 400          # Set all animation durations (UI slider 300-600ms; CLI supports 20-5000ms custom or 'default')
+animeta speed 220 open     # Set custom Open duration only (open|minimize|close|destroy|all)
 animeta install [-Elevated]# Auto-start at Windows login
 animeta uninstall          # Remove startup entry & stop
 ```

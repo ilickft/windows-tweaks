@@ -358,7 +358,7 @@ namespace WindowsTweaks.Animeta
         private AnimationSlot _currentSlot = AnimationSlot.Open;
         private AnimetaConfig _previewCfg;
         private long _animStartTs;
-        private int _animDurationMs = 260;
+        private int _animDurationMs = AnimetaConfig.DefaultDurationMs;
         private bool _isPlaying;
         private bool _showStaticOpenWindow = true;
         private bool _showTaskbarIcon = true;
@@ -543,13 +543,52 @@ namespace WindowsTweaks.Animeta
         private TextBlock _previewCaption;
 
         private CheckBox _enabledChk;
+        private sealed class DurationSliderControl
+        {
+            public Slider Slider;
+            public TextBlock ValueText;
+            public int? CustomValue;
+            public bool Updating;
+            public bool ModifiedByUser;
+
+            public int GetEffectiveValue()
+            {
+                return CustomValue.HasValue ? CustomValue.Value : (int)Math.Round(Slider.Value);
+            }
+
+            public void SetFromConfig(int ms)
+            {
+                Updating = true;
+                ModifiedByUser = false;
+                try
+                {
+                    if (ms < AnimetaConfig.UiMinDurationMs || ms > AnimetaConfig.UiMaxDurationMs)
+                    {
+                        CustomValue = AnimetaConfig.ClampCustomDuration(ms);
+                        Slider.Value = Math.Max(AnimetaConfig.UiMinDurationMs, Math.Min(AnimetaConfig.UiMaxDurationMs, ms));
+                        ValueText.Text = CustomValue.Value + "ms (custom)";
+                    }
+                    else
+                    {
+                        CustomValue = null;
+                        Slider.Value = ms;
+                        ValueText.Text = ms + "ms";
+                    }
+                }
+                finally
+                {
+                    Updating = false;
+                }
+            }
+        }
+
         private ComboBox _openCombo;
         private ComboBox _minCombo;
         private ComboBox _closeTbCombo;
         private ComboBox _closeDestroyCombo;
-        private Slider _openMsSlider;
-        private Slider _minMsSlider;
-        private Slider _destroyMsSlider;
+        private DurationSliderControl _openMsCtrl;
+        private DurationSliderControl _minMsCtrl;
+        private DurationSliderControl _destroyMsCtrl;
         private Slider _curveSlider;
         private Slider _stripsSlider;
 
@@ -727,9 +766,9 @@ namespace WindowsTweaks.Animeta
             _suppressUi = false;
 
             AddSectionLabel(stack, "Timing & Feel");
-            _openMsSlider = AddSliderCard(stack, "Open duration", "ms", 120, 500, _cfg.OpenDurationMs, null);
-            _minMsSlider = AddSliderCard(stack, "Minimize / Taskbar close duration", "ms", 120, 500, _cfg.MinimizeDurationMs, null);
-            _destroyMsSlider = AddSliderCard(stack, "Destroy / Shred duration", "ms", 120, 450, _cfg.DestroyDurationMs, null);
+            _openMsCtrl = AddDurationSliderCard(stack, "Open duration (UI 300-600ms; custom via CLI/JSON)", _cfg.OpenDurationMs);
+            _minMsCtrl = AddDurationSliderCard(stack, "Minimize / Taskbar close duration (UI 300-600ms)", _cfg.MinimizeDurationMs);
+            _destroyMsCtrl = AddDurationSliderCard(stack, "Destroy / Shred duration (UI 300-600ms)", _cfg.DestroyDurationMs);
             _curveSlider = AddSliderCard(stack, "Genie funnel curve", "%", 20, 100, _cfg.GenieCurveStrength, delegate { _previewStage.Play(AnimationSlot.Minimize, ReadWorkingConfig()); });
             _stripsSlider = AddSliderCard(stack, "Shred slice count", " slices", 8, 44, _cfg.ShredStrips, delegate { _previewStage.Play(AnimationSlot.CloseDestroy, ReadWorkingConfig()); });
 
@@ -1015,6 +1054,31 @@ namespace WindowsTweaks.Animeta
 
         private Slider AddSliderCard(StackPanel parent, string label, string unit, int min, int max, int initial, Action onReleased)
         {
+            TextBlock dummy;
+            return BuildSliderCard(parent, label, unit, min, max, initial, onReleased, out dummy);
+        }
+
+        private DurationSliderControl AddDurationSliderCard(StackPanel parent, string label, int initialMs)
+        {
+            DurationSliderControl ctrl = new DurationSliderControl();
+            int clamped = Math.Max(AnimetaConfig.UiMinDurationMs, Math.Min(AnimetaConfig.UiMaxDurationMs, initialMs));
+            TextBlock valTxt;
+            Slider sl = BuildSliderCard(parent, label, "ms", AnimetaConfig.UiMinDurationMs, AnimetaConfig.UiMaxDurationMs, clamped, null, out valTxt);
+            ctrl.Slider = sl;
+            ctrl.ValueText = valTxt;
+            ctrl.SetFromConfig(initialMs);
+            sl.ValueChanged += delegate
+            {
+                if (ctrl.Updating || _suppressUi) return;
+                ctrl.CustomValue = null;
+                ctrl.ModifiedByUser = true;
+                valTxt.Text = ((int)Math.Round(sl.Value)) + "ms";
+            };
+            return ctrl;
+        }
+
+        private Slider BuildSliderCard(StackPanel parent, string label, string unit, int min, int max, int initial, Action onReleased, out TextBlock valOut)
+        {
             Border card = new Border
             {
                 CornerRadius = new CornerRadius(6),
@@ -1037,17 +1101,19 @@ namespace WindowsTweaks.Animeta
             lbl.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
             TextBlock val = new TextBlock { Text = initial + unit, FontSize = 12 };
             val.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            valOut = val;
             Grid.SetColumn(lbl, 0);
             Grid.SetColumn(val, 1);
             top.Children.Add(lbl);
             top.Children.Add(val);
             Grid.SetRow(top, 0);
 
+            int clamped = Math.Max(min, Math.Min(max, initial));
             Slider sl = new Slider
             {
                 Minimum = min,
                 Maximum = max,
-                Value = initial,
+                Value = clamped,
                 TickFrequency = 5,
                 IsSnapToTickEnabled = true,
                 Margin = new Thickness(0, 6, 0, 0)
@@ -1081,10 +1147,10 @@ namespace WindowsTweaks.Animeta
             c.CloseTaskbarAnimation = SelectedTag(_closeTbCombo, "Genie");
             c.CloseDestroyAnimation = SelectedTag(_closeDestroyCombo, "Shred");
 
-            c.OpenDurationMs = (int)Math.Round(_openMsSlider.Value);
-            c.MinimizeDurationMs = (int)Math.Round(_minMsSlider.Value);
-            c.CloseDurationMs = c.MinimizeDurationMs;
-            c.DestroyDurationMs = (int)Math.Round(_destroyMsSlider.Value);
+            c.OpenDurationMs = _openMsCtrl.GetEffectiveValue();
+            c.MinimizeDurationMs = _minMsCtrl.GetEffectiveValue();
+            c.CloseDurationMs = _minMsCtrl.ModifiedByUser ? c.MinimizeDurationMs : _cfg.CloseDurationMs;
+            c.DestroyDurationMs = _destroyMsCtrl.GetEffectiveValue();
             c.GenieCurveStrength = (int)Math.Round(_curveSlider.Value);
             c.ShredStrips = (int)Math.Round(_stripsSlider.Value);
 
@@ -1117,6 +1183,9 @@ namespace WindowsTweaks.Animeta
         {
             AnimetaConfig next = ReadWorkingConfig();
             next.Save(_configPath);
+            _cfg.MinimizeDurationMs = next.MinimizeDurationMs;
+            _cfg.CloseDurationMs = next.CloseDurationMs;
+            _minMsCtrl.ModifiedByUser = false;
             GpuPreferenceManager.Sync(Process.GetCurrentProcess().MainModule.FileName, next.PreferDedicatedGpu);
         }
 
@@ -1177,9 +1246,10 @@ namespace WindowsTweaks.Animeta
             SelectComboById(_minCombo, def.MinimizeAnimation);
             SelectComboById(_closeTbCombo, def.CloseTaskbarAnimation);
             SelectComboById(_closeDestroyCombo, def.CloseDestroyAnimation);
-            _openMsSlider.Value = def.OpenDurationMs;
-            _minMsSlider.Value = def.MinimizeDurationMs;
-            _destroyMsSlider.Value = def.DestroyDurationMs;
+            _openMsCtrl.SetFromConfig(def.OpenDurationMs);
+            _minMsCtrl.SetFromConfig(def.MinimizeDurationMs);
+            _destroyMsCtrl.SetFromConfig(def.DestroyDurationMs);
+            _cfg.CloseDurationMs = def.CloseDurationMs;
             _curveSlider.Value = def.GenieCurveStrength;
             _stripsSlider.Value = def.ShredStrips;
             _suppressNativeChk.IsChecked = def.SuppressNativeMinAnimate;
@@ -1369,6 +1439,66 @@ namespace WindowsTweaks.Animeta
                 return 0;
             }
 
+            if (cmd == "--speed" || cmd == "--duration")
+            {
+                if (!Console.IsOutputRedirected) Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
+                int ms = -1;
+                string slot = "all";
+                string sCfgPath = AnimetaConfig.DefaultConfigPath();
+                for (int i = 1; i < args.Length; i++)
+                {
+                    string tok = (args[i] ?? "").Trim();
+                    if (tok.Length == 0) continue;
+                    int parsed;
+                    if (tok.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || File.Exists(tok) || tok.IndexOf('\\') >= 0 || tok.IndexOf('/') >= 0)
+                    {
+                        sCfgPath = tok;
+                    }
+                    else if (string.Equals(tok, "default", StringComparison.OrdinalIgnoreCase) || string.Equals(tok, "reset", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ms = AnimetaConfig.DefaultDurationMs;
+                    }
+                    else if (int.TryParse(tok, out parsed))
+                    {
+                        ms = AnimetaConfig.ClampCustomDuration(parsed);
+                    }
+                    else
+                    {
+                        slot = tok.ToLowerInvariant();
+                    }
+                }
+
+                if (ms < 0)
+                {
+                    Console.WriteLine("Usage: animeta --speed <ms|default> [all|open|minimize|close|destroy] [configPath]");
+                    return 2;
+                }
+
+                AnimetaConfig cfg = AnimetaConfig.Load(sCfgPath);
+                if (slot == "all")
+                {
+                    cfg.OpenDurationMs = ms;
+                    cfg.MinimizeDurationMs = ms;
+                    cfg.CloseDurationMs = ms;
+                    cfg.DestroyDurationMs = ms;
+                }
+                else if (slot == "open") cfg.OpenDurationMs = ms;
+                else if (slot == "minimize" || slot == "min") cfg.MinimizeDurationMs = ms;
+                else if (slot == "close" || slot == "closetaskbar") cfg.CloseDurationMs = ms;
+                else if (slot == "destroy" || slot == "shred") cfg.DestroyDurationMs = ms;
+                else
+                {
+                    Console.WriteLine("Unknown animation slot '" + slot + "'. Use: all, open, minimize, close, destroy.");
+                    return 2;
+                }
+
+                cfg.Save(sCfgPath);
+                bool reloaded = AnimetaIpc.IsDaemonRunning() && AnimetaIpc.SignalReload();
+                Console.WriteLine(string.Format("Updated {0} animation speed to {1}ms in {2}{3}",
+                    slot, ms, sCfgPath, reloaded ? " (reloaded running engine)" : ""));
+                return 0;
+            }
+
             if (cmd == "--status")
             {
                 if (!Console.IsOutputRedirected) Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
@@ -1376,7 +1506,7 @@ namespace WindowsTweaks.Animeta
                 AnimetaConfig cfg = AnimetaConfig.Load(cfgPath);
                 bool running = AnimetaIpc.IsDaemonRunning();
                 Console.WriteLine(string.Format(
-                    "running={0};enabled={1};open={2};minimize={3};closeTaskbar={4};closeDestroy={5};disableShadows={6};startup={7};elevated={8}",
+                    "running={0};enabled={1};open={2};minimize={3};closeTaskbar={4};closeDestroy={5};disableShadows={6};startup={7};elevated={8};openMs={9};minMs={10};closeMs={11};destroyMs={12}",
                     running,
                     cfg.Enabled,
                     cfg.OpenAnimation,
@@ -1385,7 +1515,11 @@ namespace WindowsTweaks.Animeta
                     cfg.CloseDestroyAnimation,
                     cfg.DisableWindowShadows,
                     AdminHelper.IsStartupInstalled(),
-                    AdminHelper.IsAdminTaskInstalled() || cfg.RunElevated));
+                    AdminHelper.IsAdminTaskInstalled() || cfg.RunElevated,
+                    cfg.OpenDurationMs,
+                    cfg.MinimizeDurationMs,
+                    cfg.CloseDurationMs,
+                    cfg.DestroyDurationMs));
                 return 0;
             }
 
