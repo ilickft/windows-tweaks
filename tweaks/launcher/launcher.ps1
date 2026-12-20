@@ -287,6 +287,7 @@ function Install-Startup {
 function Uninstall-Startup {
     Remove-ItemProperty -Path $RunKeyPath -Name $TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name $ExePath -ErrorAction SilentlyContinue
     Stop-Daemon
     if (Test-NativeHostsDisabled) {
         Write-Host "Re-enabling SearchHost.exe and StartMenuExperienceHost.exe (Administrator required)..." -ForegroundColor Yellow

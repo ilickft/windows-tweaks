@@ -669,11 +669,13 @@ namespace WindowsTweaks.Launcher
         public bool EnableWebSearchPrefix = true;
         public bool EnableSettingsSearch = true;
         public bool AnimateDesktopSwitch = true;
-        public string BackdropStyle = "GlassBlur"; // GlassBlur | FrostedAcrylic | Mica | Solid | Custom
-        public string CustomBackdropBase = "GlassBlur"; // GlassBlur | FrostedAcrylic | Mica | Solid
-        public int GlassBlur = 70;                 // 0..100
-        public int GlassIntensity = 55;            // 0..100
-        public int GlassOpacity = 72;              // 10..100
+        public string BackdropStyle = "AeroGlass"; // AeroGlass | GlassBlur | FrostedAcrylic | Mica | Solid | Custom
+        public string CustomBackdropBase = "AeroGlass"; // AeroGlass | GlassBlur | FrostedAcrylic | Mica | Solid
+        public int GlassBlur = 85;                 // 0..100
+        public int GlassIntensity = 42;            // 0..100
+        public int GlassOpacity = 32;              // 10..100
+        public int AeroReflection = 35;            // 0..100
+        public bool PreferDedicatedGpu = true;
 
         public LauncherConfig Clone()
         {
@@ -684,15 +686,16 @@ namespace WindowsTweaks.Launcher
 
         public static string NormalizeBaseBackdrop(string style)
         {
+            if (string.Equals(style, "GlassBlur", StringComparison.OrdinalIgnoreCase)) return "GlassBlur";
             if (string.Equals(style, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase)) return "FrostedAcrylic";
             if (string.Equals(style, "Mica", StringComparison.OrdinalIgnoreCase)) return "Mica";
             if (string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase)) return "Solid";
-            return "GlassBlur";
+            return "AeroGlass";
         }
 
         public static string ResolveBackdropMode(LauncherConfig cfg)
         {
-            if (cfg == null) return "GlassBlur";
+            if (cfg == null) return "AeroGlass";
             if (string.Equals(cfg.BackdropStyle, "Custom", StringComparison.OrdinalIgnoreCase))
             {
                 return NormalizeBaseBackdrop(cfg.CustomBackdropBase);
@@ -700,23 +703,27 @@ namespace WindowsTweaks.Launcher
             return NormalizeBaseBackdrop(cfg.BackdropStyle);
         }
 
-        public static void GetPresetValues(string preset, out int blur, out int intensity, out int opacity)
+        public static void GetPresetValues(string preset, out int blur, out int intensity, out int opacity, out int reflection)
         {
-            if (string.Equals(preset, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(preset, "GlassBlur", StringComparison.OrdinalIgnoreCase))
             {
-                blur = 85; intensity = 65; opacity = 62;
+                blur = 80; intensity = 35; opacity = 28; reflection = 0;
+            }
+            else if (string.Equals(preset, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase))
+            {
+                blur = 75; intensity = 60; opacity = 52; reflection = 0;
             }
             else if (string.Equals(preset, "Mica", StringComparison.OrdinalIgnoreCase))
             {
-                blur = 0; intensity = 35; opacity = 12;
+                blur = 0; intensity = 35; opacity = 12; reflection = 0;
             }
             else if (string.Equals(preset, "Solid", StringComparison.OrdinalIgnoreCase))
             {
-                blur = 0; intensity = 75; opacity = 96;
+                blur = 0; intensity = 75; opacity = 96; reflection = 0;
             }
             else
             {
-                blur = 70; intensity = 55; opacity = 72;
+                blur = 85; intensity = 42; opacity = 32; reflection = 35;
             }
         }
 
@@ -787,6 +794,8 @@ namespace WindowsTweaks.Launcher
             AppendInt(sb, "glassBlur", cfg.GlassBlur, true);
             AppendInt(sb, "glassIntensity", cfg.GlassIntensity, true);
             AppendInt(sb, "glassOpacity", cfg.GlassOpacity, true);
+            AppendInt(sb, "aeroReflection", cfg.AeroReflection, true);
+            AppendBool(sb, "preferDedicatedGpu", cfg.PreferDedicatedGpu, true);
 
             sb.Append("  \"pinnedApps\": [");
             for (int i = 0; i < cfg.PinnedApps.Count; i++)
@@ -915,6 +924,7 @@ namespace WindowsTweaks.Launcher
                         case "enableWebSearchPrefix": cfg.EnableWebSearchPrefix = b; break;
                         case "enableSettingsSearch": cfg.EnableSettingsSearch = b; break;
                         case "animateDesktopSwitch": cfg.AnimateDesktopSwitch = b; break;
+                        case "preferDedicatedGpu": cfg.PreferDedicatedGpu = b; break;
                         case "maxResults":
                             if (int.TryParse(tok, out num) && num >= 3 && num <= 15) cfg.MaxResults = num;
                             break;
@@ -926,6 +936,9 @@ namespace WindowsTweaks.Launcher
                             break;
                         case "glassOpacity":
                             if (int.TryParse(tok, out num)) cfg.GlassOpacity = Math.Max(10, Math.Min(100, num));
+                            break;
+                        case "aeroReflection":
+                            if (int.TryParse(tok, out num)) cfg.AeroReflection = Math.Max(0, Math.Min(100, num));
                             break;
                     }
                 }
@@ -1437,46 +1450,108 @@ namespace WindowsTweaks.Launcher
             double lum = (0.299 * AccentColor.R + 0.587 * AccentColor.G + 0.114 * AccentColor.B) / 255.0;
             AccentTextColor = lum > 0.58 ? System.Windows.Media.Color.FromRgb(16, 16, 16) : Colors.White;
 
-            int blurVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassBlur)) : 70;
-            int intVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassIntensity)) : 55;
-            int opVal = cfg != null ? Math.Max(10, Math.Min(100, cfg.GlassOpacity)) : 72;
+            int blurVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassBlur)) : 85;
+            int intVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassIntensity)) : 42;
+            int opVal = cfg != null ? Math.Max(10, Math.Min(100, cfg.GlassOpacity)) : 32;
+            int reflVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.AeroReflection)) : 35;
             string style = LauncherConfig.ResolveBackdropMode(cfg);
             bool isMica = string.Equals(style, "Mica", StringComparison.OrdinalIgnoreCase);
+            bool isSolid = string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase);
+            bool isAero = string.Equals(style, "AeroGlass", StringComparison.OrdinalIgnoreCase);
+            bool isAcrylic = string.Equals(style, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase);
 
             double blurNorm = blurVal / 100.0;
             double intNorm = intVal / 100.0;
             double opNorm = opVal / 100.0;
-            if (string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase))
+            double reflNorm = (isMica || isSolid) ? 0.0 : (reflVal / 100.0);
+
+            if (isSolid)
             {
                 opNorm = Math.Max(opNorm, 0.92);
             }
-            else if (string.Equals(style, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase))
+            else if (isAcrylic)
             {
-                // Keep WPF layer lighter in FrostedAcrylic so DWM GradientColor + blur carry the density
                 opNorm = opNorm * 0.45;
             }
             else if (isMica)
             {
-                // Keep Mica surface veil ultra-light so Windows 11 DWM Mica wallpaper texture is never occluded as solid black
                 opNorm = opNorm * 0.35;
+            }
+            else
+            {
+                // AeroGlass & GlassBlur: keep WPF tint veil clean so DWMSBT_TRANSIENTWINDOW / glass glow bleeds vividly
+                opNorm = opNorm * 0.62;
             }
             byte glassAlpha = isMica
                 ? ClampByte((int)Math.Round(opNorm * 255.0), 4, 120)
-                : ClampByte((int)Math.Round(opNorm * 255.0), 18, 255);
+                : ClampByte((int)Math.Round(opNorm * 255.0), isSolid ? 235 : 14, 255);
+
+            // Diagonal Aero glass reflection sheen brush (DWMBlurGlass AeroPeek-style diagonal ribbons)
+            if (reflNorm > 0.01)
+            {
+                byte peak = ClampByte((int)Math.Round((IsDark ? 68.0 : 128.0) * reflNorm), 6, 155);
+                byte soft = ClampByte((int)Math.Round(peak * 0.45), 3, 85);
+                LinearGradientBrush streakBrush = new LinearGradientBrush
+                {
+                    StartPoint = new System.Windows.Point(0.0, 0.0),
+                    EndPoint = new System.Windows.Point(0.88, 1.0)
+                };
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(0, 255, 255, 255), 0.00));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(soft, 230, 244, 255), 0.14));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(peak, 255, 255, 255), 0.23));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(0, 255, 255, 255), 0.33));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(soft, 225, 240, 255), 0.47));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(peak, 255, 255, 255), 0.56));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(0, 255, 255, 255), 0.67));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb((byte)(soft / 2), 235, 246, 255), 0.82));
+                streakBrush.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(0, 255, 255, 255), 1.00));
+                streakBrush.Freeze();
+                res["LauncherAeroStreakBrush"] = streakBrush;
+            }
+            else
+            {
+                res["LauncherAeroStreakBrush"] = System.Windows.Media.Brushes.Transparent;
+            }
 
             if (IsDark)
             {
                 res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 32, 32));
                 res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(225, 36, 36, 36));
-                byte baseR = isMica ? (byte)32 : ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
-                byte baseG = isMica ? (byte)32 : ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
-                byte baseB = isMica ? (byte)34 : ClampByte((int)Math.Round(46.0 - 28.0 * intNorm + 13.0 * blurNorm), 12, 70);
-                res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
+                byte baseR = isMica ? (byte)32 : ClampByte((int)Math.Round(18.0 + 18.0 * intNorm + 6.0 * blurNorm), 10, 56);
+                byte baseG = isMica ? (byte)32 : ClampByte((int)Math.Round(22.0 + 18.0 * intNorm + 7.0 * blurNorm), 12, 60);
+                byte baseB = isMica ? (byte)34 : ClampByte((int)Math.Round(28.0 + 20.0 * intNorm + 10.0 * blurNorm), 16, 72);
+                if (isAero || reflVal > 0)
+                {
+                    byte topA = ClampByte((int)Math.Round(glassAlpha + 20.0 + 26.0 * intNorm), 22, 245);
+                    byte midA = ClampByte((int)Math.Round(glassAlpha * 0.88), 10, 240);
+                    byte botA = ClampByte(glassAlpha + 8, 16, 245);
+                    LinearGradientBrush surf = new LinearGradientBrush
+                    {
+                        StartPoint = new System.Windows.Point(0, 0),
+                        EndPoint = new System.Windows.Point(0, 1)
+                    };
+                    surf.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(topA,
+                        ClampByte(baseR + 24, 0, 255), ClampByte(baseG + 30, 0, 255), ClampByte(baseB + 42, 0, 255)), 0.0));
+                    surf.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(midA, baseR, baseG, baseB), 0.36));
+                    surf.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(botA, baseR, baseG, baseB), 1.0));
+                    surf.Freeze();
+                    res["LauncherSurfaceBg"] = surf;
+                }
+                else
+                {
+                    res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
+                }
                 res["LauncherBorderBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    isMica ? (byte)78 : ClampByte((int)Math.Round(68 + 56 * blurNorm + 38 * intNorm), 40, 200), 255, 255, 255));
+                    isMica ? (byte)84 : ClampByte((int)Math.Round(96 + 65 * intNorm + 55 * reflNorm), 60, 225), 255, 255, 255));
+                LinearGradientBrush rimDark = new LinearGradientBrush { StartPoint = new System.Windows.Point(0, 0), EndPoint = new System.Windows.Point(0, 1) };
+                rimDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(ClampByte((int)Math.Round(70 + 85 * reflNorm + 30 * intNorm), 35, 195), 255, 255, 255), 0.0));
+                rimDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(24, 210, 230, 255), 0.55));
+                rimDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(36, 255, 255, 255), 1.0));
+                rimDark.Freeze();
+                res["LauncherInnerRimBrush"] = rimDark;
                 res["LauncherNoteBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    ClampByte((int)Math.Round(Math.Max(isMica ? 42 : 48, isMica ? glassAlpha * 1.4 : glassAlpha * 0.55)), 40, 210),
-                    isMica ? (byte)24 : (byte)16, isMica ? (byte)24 : (byte)16, isMica ? (byte)26 : (byte)18));
+                    ClampByte((int)Math.Round(Math.Max(isMica ? 42 : 44, isMica ? glassAlpha * 1.4 : glassAlpha * 0.65)), 36, 200),
+                    isMica ? (byte)24 : (byte)16, isMica ? (byte)24 : (byte)18, isMica ? (byte)26 : (byte)24));
                 res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 45, 45, 45));
                 res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 58, 58, 58));
                 res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(195, 72, 72, 72));
@@ -1500,14 +1575,39 @@ namespace WindowsTweaks.Launcher
             {
                 res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(243, 243, 243));
                 res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(238, 249, 249, 249));
-                byte baseR = isMica ? (byte)244 : ClampByte((int)Math.Round(232.0 + 20.0 * intNorm + 3.0 * blurNorm), 220, 255);
-                byte baseG = isMica ? (byte)244 : ClampByte((int)Math.Round(234.0 + 18.0 * intNorm + 3.0 * blurNorm), 220, 255);
-                byte baseB = isMica ? (byte)246 : ClampByte((int)Math.Round(238.0 + 15.0 * intNorm + 2.0 * blurNorm), 222, 255);
-                res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
+                byte baseR = isMica ? (byte)244 : ClampByte((int)Math.Round(236.0 + 18.0 * intNorm + 2.0 * blurNorm), 224, 255);
+                byte baseG = isMica ? (byte)244 : ClampByte((int)Math.Round(240.0 + 14.0 * intNorm + 2.0 * blurNorm), 226, 255);
+                byte baseB = isMica ? (byte)246 : ClampByte((int)Math.Round(246.0 + 9.0 * intNorm), 232, 255);
+                if (isAero || reflVal > 0)
+                {
+                    byte topA = ClampByte((int)Math.Round(glassAlpha + 36.0 + 26.0 * intNorm), 36, 248);
+                    byte midA = ClampByte((int)Math.Round(glassAlpha * 0.85), 14, 242);
+                    byte botA = ClampByte(glassAlpha + 10, 20, 245);
+                    LinearGradientBrush surf = new LinearGradientBrush
+                    {
+                        StartPoint = new System.Windows.Point(0, 0),
+                        EndPoint = new System.Windows.Point(0, 1)
+                    };
+                    surf.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(topA, 255, 255, 255), 0.0));
+                    surf.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(midA, baseR, baseG, baseB), 0.38));
+                    surf.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(botA, baseR, baseG, baseB), 1.0));
+                    surf.Freeze();
+                    res["LauncherSurfaceBg"] = surf;
+                }
+                else
+                {
+                    res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
+                }
                 res["LauncherBorderBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    isMica ? (byte)64 : ClampByte((int)Math.Round(55 + 45 * blurNorm + 35 * intNorm), 35, 160), 0, 0, 0));
+                    isMica ? (byte)64 : ClampByte((int)Math.Round(70 + 48 * intNorm + 40 * reflNorm), 42, 180), 0, 0, 0));
+                LinearGradientBrush rimLight = new LinearGradientBrush { StartPoint = new System.Windows.Point(0, 0), EndPoint = new System.Windows.Point(0, 1) };
+                rimLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(ClampByte((int)Math.Round(135 + 85 * reflNorm + 25 * intNorm), 85, 235), 255, 255, 255), 0.0));
+                rimLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(65, 255, 255, 255), 0.55));
+                rimLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(90, 255, 255, 255), 1.0));
+                rimLight.Freeze();
+                res["LauncherInnerRimBrush"] = rimLight;
                 res["LauncherNoteBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    ClampByte((int)Math.Round(Math.Max(isMica ? 68 : 70, isMica ? glassAlpha * 1.5 : glassAlpha * 0.65)), 55, 225), 255, 255, 255));
+                    ClampByte((int)Math.Round(Math.Max(isMica ? 64 : 68, isMica ? glassAlpha * 1.5 : glassAlpha * 0.72)), 52, 220), 255, 255, 255));
                 res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(248, 255, 255, 255));
                 res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 244, 244));
                 res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(224, 224, 224));
@@ -1531,6 +1631,10 @@ namespace WindowsTweaks.Launcher
             res["AccentBrush"] = new SolidColorBrush(AccentColor);
             res["AccentHoverBrush"] = new SolidColorBrush(Blend(AccentColor, IsDark ? Colors.Black : Colors.White, 0.14));
             res["AccentTextBrush"] = new SolidColorBrush(AccentTextColor);
+            System.Windows.Media.Color iconCol = IsDark
+                ? (lum < 0.52 ? Blend(AccentColor, Colors.White, 0.48) : AccentColor)
+                : (lum > 0.55 ? Blend(AccentColor, Colors.Black, 0.25) : AccentColor);
+            res["LauncherIconBrush"] = new SolidColorBrush(iconCol);
             if (_scrollBarStyle == null) _scrollBarStyle = CreateFluentScrollBarStyle();
             if (_sliderStyle == null) _sliderStyle = CreateFluentSliderStyle();
             res[typeof(System.Windows.Controls.Primitives.ScrollBar)] = _scrollBarStyle;
@@ -1695,7 +1799,7 @@ namespace WindowsTweaks.Launcher
             }
             else if (string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase) || blurVal <= 0)
             {
-                int none = 0; // DWMSBT_NONE
+                int none = 0; // DWMSBT_NONE -> pure unblurred crystal clear glass when blurVal == 0, or opaque matte for Solid
                 Native.DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
                 Native.SetAccentPolicy(hwnd, 0 /* ACCENT_DISABLED */, 0, 0);
             }
@@ -1703,19 +1807,33 @@ namespace WindowsTweaks.Launcher
             {
                 int none = 0;
                 Native.DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
-                double opScale = (opVal / 100.0) * 0.65 + (blurVal / 100.0) * 0.20;
-                byte a = ClampByte((int)Math.Round(opScale * 220.0), 18, 235);
-                byte rgb = IsDark ? ClampByte((int)Math.Round(36 - 24 * (intVal / 100.0)), 8, 52)
-                                  : ClampByte((int)Math.Round(235 + 18 * (intVal / 100.0)), 220, 255);
+                double opScale = (opVal / 100.0) * 0.58 + (blurVal / 100.0) * 0.16;
+                byte a = ClampByte((int)Math.Round(opScale * 210.0), 10, 220);
+                byte rgb = IsDark ? ClampByte((int)Math.Round(34 - 20 * (intVal / 100.0)), 10, 48)
+                                  : ClampByte((int)Math.Round(236 + 18 * (intVal / 100.0)), 222, 255);
                 uint gradColor = ((uint)a << 24) | ((uint)rgb << 16) | ((uint)rgb << 8) | rgb;
                 Native.SetAccentPolicy(hwnd, 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */, 2, gradColor);
             }
             else
             {
-                // Default user-preferred pure Glass Blur (no Acrylic noise grain)
-                int none = 0; // Clear DWMWA_SYSTEMBACKDROP_TYPE so SetWindowCompositionAttribute takes precedence cleanly
-                Native.DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
-                Native.SetAccentPolicy(hwnd, 3 /* ACCENT_ENABLE_BLURBEHIND */, 2, 0);
+                // AeroGlass / GlassBlur: avoid broken Win11 SWCA(3) black-crush; use DWMSBT_TRANSIENTWINDOW deep Gaussian blur for >35% blur and light crystal SWCA(4) below that
+                if (blurVal > 35)
+                {
+                    Native.SetAccentPolicy(hwnd, 0, 0, 0);
+                    int transient = 3; // DWMSBT_TRANSIENTWINDOW (vivid 25px+ GPU blur, active even when inactive during live preview)
+                    Native.DwmSetWindowAttribute(hwnd, 38, ref transient, sizeof(int));
+                }
+                else
+                {
+                    int none = 0;
+                    Native.DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
+                    byte a = ClampByte((int)Math.Round((blurVal / 35.0) * 14.0 + 2.0), 2, 18);
+                    byte r = IsDark ? (byte)22 : (byte)245;
+                    byte g = IsDark ? (byte)26 : (byte)248;
+                    byte b = IsDark ? (byte)34 : (byte)255;
+                    uint gradColor = ((uint)a << 24) | ((uint)b << 16) | ((uint)g << 8) | r;
+                    Native.SetAccentPolicy(hwnd, 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */, 2, gradColor);
+                }
             }
 
             w.Background = System.Windows.Media.Brushes.Transparent;
@@ -2652,6 +2770,30 @@ namespace WindowsTweaks.Launcher
         }
     }
 
+    internal static class GpuPreferenceManager
+    {
+        private const string RegPath = @"Software\Microsoft\DirectX\UserGpuPreferences";
+
+        public static void Sync(bool preferDedicated)
+        {
+            try
+            {
+                string exe = Assembly.GetExecutingAssembly().Location;
+                if (string.IsNullOrEmpty(exe)) return;
+                exe = System.IO.Path.GetFullPath(exe);
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RegPath))
+                {
+                    if (k == null) return;
+                    if (preferDedicated)
+                        k.SetValue(exe, "GpuPreference=2;", RegistryValueKind.String);
+                    else
+                        k.DeleteValue(exe, false);
+                }
+            }
+            catch { }
+        }
+    }
+
     internal sealed class LauncherSettingsWindow : Window
     {
         private readonly string _configPath;
@@ -2671,6 +2813,7 @@ namespace WindowsTweaks.Launcher
         private CheckBox _animChk;
         private CheckBox _startupChk;
         private CheckBox _disableNativeHostsChk;
+        private CheckBox _gpuChk;
         private ComboBox _posCombo;
         private ComboBox _backdropCombo;
         private StackPanel _customBasePanel;
@@ -2678,9 +2821,11 @@ namespace WindowsTweaks.Launcher
         private Border _blurCard;
         private Border _intensityCard;
         private Border _opacityCard;
+        private Border _reflectionCard;
         private Slider _blurSlider;
         private Slider _intensitySlider;
         private Slider _opacitySlider;
+        private Slider _reflectionSlider;
         private ComboBox _leftWidgetCombo;
         private ComboBox _rightWidgetCombo;
         private TextBox _pinnedBox;
@@ -2756,6 +2901,7 @@ namespace WindowsTweaks.Launcher
             _webChk = AddToggleCard(stack, "Web search prefix (? query)", "Search the web in your default browser using '?' prefix.", _cfg.EnableWebSearchPrefix);
             _settingsSearchChk = AddToggleCard(stack, "Browse Windows Settings in search", "Show matching Windows Settings pages (e.g. wifi, display, bluetooth, updates) directly in results.", _cfg.EnableSettingsSearch);
             _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
+            _gpuChk = AddToggleCard(stack, "Prefer dedicated GPU (High performance)", "Sets Windows Graphics High Performance (GpuPreference=2) so DWM & Aero glass shaders render on your discrete GPU.", _cfg.PreferDedicatedGpu);
             _disableNativeHostsChk = AddToggleCard(stack, "Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Backs up ACLs, kills both, and renames both .exe files to .bak so Windows cannot respawn them; restores on uninstall.", NativeHostsManager.IsDisabled());
             _startupChk.Checked += delegate
             {
@@ -2790,17 +2936,17 @@ namespace WindowsTweaks.Launcher
             _posCombo.SelectionChanged += delegate { if (!_suppressSync) EmitPreview(); };
             stack.Children.Add(_posCombo);
 
-            AddSectionLabel(stack, "Backdrop & Glass Blur");
+            AddSectionLabel(stack, "Backdrop & Aero Crystal Glass");
             _backdropCombo = new ComboBox { Style = WinTheme.CreateComboStyle(), Margin = new Thickness(0, 0, 0, 8) };
-            string[] backdropOpts = new string[] { "GlassBlur", "FrostedAcrylic", "Mica", "Solid", "Custom" };
+            string[] backdropOpts = new string[] { "AeroGlass", "GlassBlur", "FrostedAcrylic", "Mica", "Solid", "Custom" };
             for (int i = 0; i < backdropOpts.Length; i++) _backdropCombo.Items.Add(backdropOpts[i]);
-            string initialPreset = Array.IndexOf(backdropOpts, _cfg.BackdropStyle) >= 0 ? _cfg.BackdropStyle : "GlassBlur";
+            string initialPreset = Array.IndexOf(backdropOpts, _cfg.BackdropStyle) >= 0 ? _cfg.BackdropStyle : "AeroGlass";
 
             _customBasePanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             TextBlock baseLbl = new TextBlock { Text = "Base Effect (for Custom preset)", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) };
             baseLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
             _customBaseCombo = new ComboBox { Style = WinTheme.CreateComboStyle() };
-            string[] baseOpts = new string[] { "GlassBlur", "FrostedAcrylic", "Mica", "Solid" };
+            string[] baseOpts = new string[] { "AeroGlass", "GlassBlur", "FrostedAcrylic", "Mica", "Solid" };
             for (int i = 0; i < baseOpts.Length; i++) _customBaseCombo.Items.Add(baseOpts[i]);
             string initialBase = string.Equals(initialPreset, "Custom", StringComparison.OrdinalIgnoreCase)
                 ? LauncherConfig.NormalizeBaseBackdrop(_cfg.CustomBackdropBase)
@@ -2814,9 +2960,10 @@ namespace WindowsTweaks.Launcher
             stack.Children.Add(_backdropCombo);
             stack.Children.Add(_customBasePanel);
 
-            _blurSlider = AddSliderCard(stack, "Blur (0 = clear glass)", 0, 100, _cfg.GlassBlur, out _blurCard);
-            _intensitySlider = AddSliderCard(stack, "Intensity (frost contrast)", 0, 100, _cfg.GlassIntensity, out _intensityCard);
+            _blurSlider = AddSliderCard(stack, "Blur (0 = clear crystal)", 0, 100, _cfg.GlassBlur, out _blurCard);
+            _intensitySlider = AddSliderCard(stack, "Intensity (frost & glow)", 0, 100, _cfg.GlassIntensity, out _intensityCard);
             _opacitySlider = AddSliderCard(stack, "Opacity", 10, 100, _cfg.GlassOpacity, out _opacityCard);
+            _reflectionSlider = AddSliderCard(stack, "Aero reflection (gloss streaks)", 0, 100, _cfg.AeroReflection, out _reflectionCard);
             UpdateBackdropControlsVisibility();
             _suppressSync = false;
 
@@ -2830,6 +2977,7 @@ namespace WindowsTweaks.Launcher
             AttachBackdropSlider(_blurSlider);
             AttachBackdropSlider(_intensitySlider);
             AttachBackdropSlider(_opacitySlider);
+            AttachBackdropSlider(_reflectionSlider);
 
             AddSectionLabel(stack, "Side Widgets (Off by default)");
             Grid wg = new Grid { Margin = new Thickness(0, 0, 0, 12) };
@@ -2908,13 +3056,14 @@ namespace WindowsTweaks.Launcher
             string sel = _backdropCombo.SelectedItem.ToString();
             if (!string.Equals(sel, "Custom", StringComparison.OrdinalIgnoreCase))
             {
-                int blur, intensity, opacity;
-                LauncherConfig.GetPresetValues(sel, out blur, out intensity, out opacity);
+                int blur, intensity, opacity, reflection;
+                LauncherConfig.GetPresetValues(sel, out blur, out intensity, out opacity, out reflection);
                 _suppressSync = true;
                 _customBaseCombo.SelectedItem = LauncherConfig.NormalizeBaseBackdrop(sel);
                 _blurSlider.Value = blur;
                 _intensitySlider.Value = intensity;
                 _opacitySlider.Value = opacity;
+                _reflectionSlider.Value = reflection;
                 _suppressSync = false;
             }
             UpdateBackdropControlsVisibility();
@@ -2926,7 +3075,7 @@ namespace WindowsTweaks.Launcher
             slider.ValueChanged += delegate
             {
                 if (_suppressSync) return;
-                string currentPreset = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
+                string currentPreset = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "AeroGlass";
                 if (!string.Equals(currentPreset, "Custom", StringComparison.OrdinalIgnoreCase))
                 {
                     _suppressSync = true;
@@ -2941,7 +3090,7 @@ namespace WindowsTweaks.Launcher
 
         private void UpdateBackdropControlsVisibility()
         {
-            string preset = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
+            string preset = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "AeroGlass";
             bool isCustom = string.Equals(preset, "Custom", StringComparison.OrdinalIgnoreCase);
             if (_customBasePanel != null)
             {
@@ -2949,14 +3098,19 @@ namespace WindowsTweaks.Launcher
             }
 
             string baseMode = isCustom
-                ? (_customBaseCombo.SelectedItem != null ? _customBaseCombo.SelectedItem.ToString() : "GlassBlur")
+                ? (_customBaseCombo.SelectedItem != null ? _customBaseCombo.SelectedItem.ToString() : "AeroGlass")
                 : preset;
-            bool showBlur = !string.Equals(baseMode, "Mica", StringComparison.OrdinalIgnoreCase)
-                         && !string.Equals(baseMode, "Solid", StringComparison.OrdinalIgnoreCase);
-            bool showIntensity = !string.Equals(baseMode, "Mica", StringComparison.OrdinalIgnoreCase);
+            bool isMica = string.Equals(baseMode, "Mica", StringComparison.OrdinalIgnoreCase);
+            bool isSolid = string.Equals(baseMode, "Solid", StringComparison.OrdinalIgnoreCase);
+            bool isAero = string.Equals(baseMode, "AeroGlass", StringComparison.OrdinalIgnoreCase);
+
+            bool showBlur = !isMica && !isSolid;
+            bool showIntensity = !isMica;
+            bool showReflection = !isMica && !isSolid && (isAero || isCustom);
             if (_blurCard != null) _blurCard.Visibility = showBlur ? Visibility.Visible : Visibility.Collapsed;
             if (_intensityCard != null) _intensityCard.Visibility = showIntensity ? Visibility.Visible : Visibility.Collapsed;
             if (_opacityCard != null) _opacityCard.Visibility = Visibility.Visible;
+            if (_reflectionCard != null) _reflectionCard.Visibility = showReflection ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void EmitPreview()
@@ -2977,18 +3131,20 @@ namespace WindowsTweaks.Launcher
             target.IncludeMinimized = _minWinChk.IsChecked == true;
             target.IncludeOtherDesktops = _otherDeskChk.IsChecked == true;
             target.AnimateDesktopSwitch = _animChk.IsChecked == true;
+            target.PreferDedicatedGpu = _gpuChk.IsChecked == true;
             target.EnableCalculator = _calcChk.IsChecked == true;
             target.EnableShellPrefix = _shellChk.IsChecked == true;
             target.EnableWebSearchPrefix = _webChk.IsChecked == true;
             target.EnableSettingsSearch = _settingsSearchChk.IsChecked == true;
             target.Position = _posCombo.SelectedItem != null ? _posCombo.SelectedItem.ToString() : "Top";
-            target.BackdropStyle = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
+            target.BackdropStyle = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "AeroGlass";
             target.CustomBackdropBase = _customBaseCombo.SelectedItem != null
                 ? LauncherConfig.NormalizeBaseBackdrop(_customBaseCombo.SelectedItem.ToString())
-                : "GlassBlur";
+                : "AeroGlass";
             target.GlassBlur = (int)Math.Round(_blurSlider.Value);
             target.GlassIntensity = (int)Math.Round(_intensitySlider.Value);
             target.GlassOpacity = (int)Math.Round(_opacitySlider.Value);
+            target.AeroReflection = (int)Math.Round(_reflectionSlider.Value);
             target.LeftWidget = _leftWidgetCombo.SelectedItem != null ? _leftWidgetCombo.SelectedItem.ToString() : "None";
             target.RightWidget = _rightWidgetCombo.SelectedItem != null ? _rightWidgetCombo.SelectedItem.ToString() : "None";
             target.CustomNote = _noteBox.Text ?? "";
@@ -3100,6 +3256,7 @@ namespace WindowsTweaks.Launcher
         {
             _saved = true;
             ApplyFormToConfig(_cfg);
+            GpuPreferenceManager.Sync(_cfg.PreferDedicatedGpu);
 
             LauncherStoreSave(_configPath, _cfg);
 
@@ -3158,6 +3315,8 @@ namespace WindowsTweaks.Launcher
 
         private Grid _outerGrid;
         private Border _mainFrame;
+        private Border _aeroStreakBorder;
+        private Border _aeroRimBorder;
         private Border _leftDivider;
         private Border _rightDivider;
         private TextBox _searchBox;
@@ -3239,10 +3398,22 @@ namespace WindowsTweaks.Launcher
 
         private void ApplyLauncherVisuals()
         {
+            LauncherConfig active = EffectiveConfig;
+            string style = LauncherConfig.ResolveBackdropMode(active);
+            bool hideAero = string.Equals(style, "Mica", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase);
+            if (_aeroStreakBorder != null)
+            {
+                _aeroStreakBorder.Visibility = (!hideAero && active.AeroReflection > 0) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (_aeroRimBorder != null)
+            {
+                _aeroRimBorder.Visibility = !hideAero ? Visibility.Visible : Visibility.Collapsed;
+            }
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
             Native.StripCaptionButtons(hwnd);
-            WinTheme.ApplyLauncherBackdrop(this, _outerGrid, EffectiveConfig);
+            WinTheme.ApplyLauncherBackdrop(this, _outerGrid, active);
         }
 
         private void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -3267,12 +3438,30 @@ namespace WindowsTweaks.Launcher
             _outerGrid = new Grid { Margin = new Thickness(0) };
             _mainFrame = new Border
             {
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1)
             };
             _mainFrame.SetResourceReference(Border.BackgroundProperty, "LauncherSurfaceBg");
             _mainFrame.SetResourceReference(Border.BorderBrushProperty, "LauncherBorderBrush");
             _outerGrid.Children.Add(_mainFrame);
+
+            Grid glassRoot = new Grid { ClipToBounds = true };
+            _aeroStreakBorder = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                IsHitTestVisible = false
+            };
+            _aeroStreakBorder.SetResourceReference(Border.BackgroundProperty, "LauncherAeroStreakBrush");
+            glassRoot.Children.Add(_aeroStreakBorder);
+
+            _aeroRimBorder = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1),
+                IsHitTestVisible = false
+            };
+            _aeroRimBorder.SetResourceReference(Border.BorderBrushProperty, "LauncherInnerRimBrush");
+            glassRoot.Children.Add(_aeroRimBorder);
 
             Grid innerCols = new Grid();
             innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -3280,7 +3469,8 @@ namespace WindowsTweaks.Launcher
             innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _mainFrame.Child = innerCols;
+            glassRoot.Children.Add(innerCols);
+            _mainFrame.Child = glassRoot;
 
             _leftWidget = new WidgetPanelHost(true);
             Grid.SetColumn(_leftWidget.View, 0);
@@ -3325,7 +3515,7 @@ namespace WindowsTweaks.Launcher
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(2, 0, 12, 0)
             };
-            searchIcon.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            searchIcon.SetResourceReference(TextBlock.ForegroundProperty, "LauncherIconBrush");
             Grid.SetColumn(searchIcon, 0);
             searchRow.Children.Add(searchIcon);
 
@@ -4073,6 +4263,9 @@ namespace WindowsTweaks.Launcher
                 }
 
                 string cfgPath = string.IsNullOrEmpty(configPath) ? LauncherConfig.DefaultConfigPath() : configPath;
+                LauncherConfig earlyCfg = LauncherConfig.LoadOrSeed(cfgPath);
+                GpuPreferenceManager.Sync(earlyCfg.PreferDedicatedGpu);
+                try { RenderOptions.ProcessRenderMode = RenderMode.Default; } catch { }
                 Application app = new Application();
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -4343,8 +4536,8 @@ namespace WindowsTweaks.Launcher
                 string cfgPath = args.Length > 1 ? args[1] : LauncherConfig.DefaultConfigPath();
                 LauncherConfig cfg = LauncherConfig.LoadOrSeed(cfgPath);
                 bool hostsDisabled = NativeHostsManager.IsDisabled();
-                Console.WriteLine(string.Format("running={0};replaceStart={1};leftWidget={2};rightWidget={3};hostsDisabled={4};config={5}",
-                    running, cfg.ReplaceStartMenu, cfg.LeftWidget, cfg.RightWidget, hostsDisabled, cfgPath));
+                Console.WriteLine(string.Format("running={0};replaceStart={1};leftWidget={2};rightWidget={3};hostsDisabled={4};gpuPref={5};config={6}",
+                    running, cfg.ReplaceStartMenu, cfg.LeftWidget, cfg.RightWidget, hostsDisabled, cfg.PreferDedicatedGpu, cfgPath));
                 return running ? 0 : 1;
             }
             return 2;

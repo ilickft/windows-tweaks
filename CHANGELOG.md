@@ -3,6 +3,16 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.7.0 — DWMBlurGlass-Style Aero Crystal Glass & Dedicated GPU Preference
+
+### Added
+- **`AeroGlass` Crystal Preset & Diagonal Reflection Sheen (`launcher`)**: Added DWMBlurGlass-inspired `AeroGlass` backdrop mode (new default) featuring diagonal glossy Aero reflection bands, dual-bevel crystal edge rim lighting (`CornerRadius(8)` aligned cleanly with Windows 11 `DWMWCP_ROUND`), and an adjustable **Aero reflection (`0–100%`)** slider in Launcher Settings with live preview and auto-`Custom` switching.
+- **High-Performance Dedicated GPU Preference**: Added `PreferDedicatedGpu` (`preferDedicatedGpu`, default `true`) in Settings and `GpuPreferenceManager.Sync`, setting `GpuPreference=2;` for `launcher.exe` under `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` and enforcing `RenderOptions.ProcessRenderMode = RenderMode.Default` before WPF graphics initialization (automatically removed on `launcher uninstall`).
+
+### Fixed
+- **Replaced crushed Windows 11 `SWCA(3)` blur in `GlassBlur` & `AeroGlass`**: Windows 11 24H2+ crushes `ACCENT_ENABLE_BLURBEHIND` toward near-black; `AeroGlass` and `GlassBlur` now use `DWMSBT_TRANSIENTWINDOW` (`Blur > 35%`), light translucent mist (`1–35%`), and crystal-clear `DWMSBT_NONE` (`Blur = 0%`) so background colors and light bleed smoothly through the glass without dark mud.
+- **Dynamic Search Icon Contrast (`LauncherIconBrush`)**: Ensures the magnifying glass icon stays bright and readable over vivid colored glass backdrops.
+
 ## v1.6.0 — Live Backdrop Preview, Mica Fix & Dynamic Preset Sliders
 
 ### Added
