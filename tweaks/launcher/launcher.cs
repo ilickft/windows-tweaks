@@ -669,10 +669,56 @@ namespace WindowsTweaks.Launcher
         public bool EnableWebSearchPrefix = true;
         public bool EnableSettingsSearch = true;
         public bool AnimateDesktopSwitch = true;
-        public string BackdropStyle = "GlassBlur"; // GlassBlur | FrostedAcrylic | Mica | Solid
+        public string BackdropStyle = "GlassBlur"; // GlassBlur | FrostedAcrylic | Mica | Solid | Custom
+        public string CustomBackdropBase = "GlassBlur"; // GlassBlur | FrostedAcrylic | Mica | Solid
         public int GlassBlur = 70;                 // 0..100
         public int GlassIntensity = 55;            // 0..100
         public int GlassOpacity = 72;              // 10..100
+
+        public LauncherConfig Clone()
+        {
+            LauncherConfig c = (LauncherConfig)MemberwiseClone();
+            c.PinnedApps = new List<string>(PinnedApps);
+            return c;
+        }
+
+        public static string NormalizeBaseBackdrop(string style)
+        {
+            if (string.Equals(style, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase)) return "FrostedAcrylic";
+            if (string.Equals(style, "Mica", StringComparison.OrdinalIgnoreCase)) return "Mica";
+            if (string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase)) return "Solid";
+            return "GlassBlur";
+        }
+
+        public static string ResolveBackdropMode(LauncherConfig cfg)
+        {
+            if (cfg == null) return "GlassBlur";
+            if (string.Equals(cfg.BackdropStyle, "Custom", StringComparison.OrdinalIgnoreCase))
+            {
+                return NormalizeBaseBackdrop(cfg.CustomBackdropBase);
+            }
+            return NormalizeBaseBackdrop(cfg.BackdropStyle);
+        }
+
+        public static void GetPresetValues(string preset, out int blur, out int intensity, out int opacity)
+        {
+            if (string.Equals(preset, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase))
+            {
+                blur = 85; intensity = 65; opacity = 62;
+            }
+            else if (string.Equals(preset, "Mica", StringComparison.OrdinalIgnoreCase))
+            {
+                blur = 0; intensity = 35; opacity = 12;
+            }
+            else if (string.Equals(preset, "Solid", StringComparison.OrdinalIgnoreCase))
+            {
+                blur = 0; intensity = 75; opacity = 96;
+            }
+            else
+            {
+                blur = 70; intensity = 55; opacity = 72;
+            }
+        }
 
         public static string DefaultConfigPath()
         {
@@ -737,6 +783,7 @@ namespace WindowsTweaks.Launcher
             AppendBool(sb, "enableSettingsSearch", cfg.EnableSettingsSearch, true);
             AppendBool(sb, "animateDesktopSwitch", cfg.AnimateDesktopSwitch, true);
             AppendStr(sb, "backdropStyle", cfg.BackdropStyle, true);
+            AppendStr(sb, "customBackdropBase", cfg.CustomBackdropBase, true);
             AppendInt(sb, "glassBlur", cfg.GlassBlur, true);
             AppendInt(sb, "glassIntensity", cfg.GlassIntensity, true);
             AppendInt(sb, "glassOpacity", cfg.GlassOpacity, true);
@@ -837,6 +884,7 @@ namespace WindowsTweaks.Launcher
                         case "rightWidget": cfg.RightWidget = v; break;
                         case "customNote": cfg.CustomNote = v; break;
                         case "backdropStyle": cfg.BackdropStyle = v; break;
+                        case "customBackdropBase": cfg.CustomBackdropBase = LauncherConfig.NormalizeBaseBackdrop(v); break;
                     }
                 }
                 else if (idx < s.Length && s[idx] == '[')
@@ -1392,7 +1440,8 @@ namespace WindowsTweaks.Launcher
             int blurVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassBlur)) : 70;
             int intVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassIntensity)) : 55;
             int opVal = cfg != null ? Math.Max(10, Math.Min(100, cfg.GlassOpacity)) : 72;
-            string style = cfg != null && !string.IsNullOrEmpty(cfg.BackdropStyle) ? cfg.BackdropStyle : "GlassBlur";
+            string style = LauncherConfig.ResolveBackdropMode(cfg);
+            bool isMica = string.Equals(style, "Mica", StringComparison.OrdinalIgnoreCase);
 
             double blurNorm = blurVal / 100.0;
             double intNorm = intVal / 100.0;
@@ -1406,20 +1455,28 @@ namespace WindowsTweaks.Launcher
                 // Keep WPF layer lighter in FrostedAcrylic so DWM GradientColor + blur carry the density
                 opNorm = opNorm * 0.45;
             }
-            byte glassAlpha = ClampByte((int)Math.Round(opNorm * 255.0), 18, 255);
+            else if (isMica)
+            {
+                // Keep Mica surface veil ultra-light so Windows 11 DWM Mica wallpaper texture is never occluded as solid black
+                opNorm = opNorm * 0.35;
+            }
+            byte glassAlpha = isMica
+                ? ClampByte((int)Math.Round(opNorm * 255.0), 4, 120)
+                : ClampByte((int)Math.Round(opNorm * 255.0), 18, 255);
 
             if (IsDark)
             {
                 res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 32, 32));
                 res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(225, 36, 36, 36));
-                byte baseR = ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
-                byte baseG = ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
-                byte baseB = ClampByte((int)Math.Round(46.0 - 28.0 * intNorm + 13.0 * blurNorm), 12, 70);
+                byte baseR = isMica ? (byte)32 : ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
+                byte baseG = isMica ? (byte)32 : ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
+                byte baseB = isMica ? (byte)34 : ClampByte((int)Math.Round(46.0 - 28.0 * intNorm + 13.0 * blurNorm), 12, 70);
                 res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
                 res["LauncherBorderBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    ClampByte((int)Math.Round(68 + 56 * blurNorm + 38 * intNorm), 40, 200), 255, 255, 255));
+                    isMica ? (byte)78 : ClampByte((int)Math.Round(68 + 56 * blurNorm + 38 * intNorm), 40, 200), 255, 255, 255));
                 res["LauncherNoteBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    ClampByte((int)Math.Round(Math.Max(48, glassAlpha * 0.55)), 40, 210), 16, 16, 18));
+                    ClampByte((int)Math.Round(Math.Max(isMica ? 42 : 48, isMica ? glassAlpha * 1.4 : glassAlpha * 0.55)), 40, 210),
+                    isMica ? (byte)24 : (byte)16, isMica ? (byte)24 : (byte)16, isMica ? (byte)26 : (byte)18));
                 res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 45, 45, 45));
                 res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 58, 58, 58));
                 res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(195, 72, 72, 72));
@@ -1443,14 +1500,14 @@ namespace WindowsTweaks.Launcher
             {
                 res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(243, 243, 243));
                 res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(238, 249, 249, 249));
-                byte baseR = ClampByte((int)Math.Round(232.0 + 20.0 * intNorm + 3.0 * blurNorm), 220, 255);
-                byte baseG = ClampByte((int)Math.Round(234.0 + 18.0 * intNorm + 3.0 * blurNorm), 220, 255);
-                byte baseB = ClampByte((int)Math.Round(238.0 + 15.0 * intNorm + 2.0 * blurNorm), 222, 255);
+                byte baseR = isMica ? (byte)244 : ClampByte((int)Math.Round(232.0 + 20.0 * intNorm + 3.0 * blurNorm), 220, 255);
+                byte baseG = isMica ? (byte)244 : ClampByte((int)Math.Round(234.0 + 18.0 * intNorm + 3.0 * blurNorm), 220, 255);
+                byte baseB = isMica ? (byte)246 : ClampByte((int)Math.Round(238.0 + 15.0 * intNorm + 2.0 * blurNorm), 222, 255);
                 res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
                 res["LauncherBorderBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    ClampByte((int)Math.Round(55 + 45 * blurNorm + 35 * intNorm), 35, 160), 0, 0, 0));
+                    isMica ? (byte)64 : ClampByte((int)Math.Round(55 + 45 * blurNorm + 35 * intNorm), 35, 160), 0, 0, 0));
                 res["LauncherNoteBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
-                    ClampByte((int)Math.Round(Math.Max(70, glassAlpha * 0.65)), 55, 225), 255, 255, 255));
+                    ClampByte((int)Math.Round(Math.Max(isMica ? 68 : 70, isMica ? glassAlpha * 1.5 : glassAlpha * 0.65)), 55, 225), 255, 255, 255));
                 res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(248, 255, 255, 255));
                 res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 244, 244));
                 res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(224, 224, 224));
@@ -1622,7 +1679,7 @@ namespace WindowsTweaks.Launcher
             int corner = 2; // DWMWCP_ROUND
             Native.DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
 
-            string style = cfg != null && !string.IsNullOrEmpty(cfg.BackdropStyle) ? cfg.BackdropStyle : "GlassBlur";
+            string style = LauncherConfig.ResolveBackdropMode(cfg);
             int blurVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassBlur)) : 70;
             int intVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassIntensity)) : 55;
             int opVal = cfg != null ? Math.Max(10, Math.Min(100, cfg.GlassOpacity)) : 72;
@@ -2599,6 +2656,8 @@ namespace WindowsTweaks.Launcher
     {
         private readonly string _configPath;
         private readonly LauncherConfig _cfg;
+        private readonly Action<LauncherConfig> _onPreview;
+        private readonly Action<LauncherConfig> _onShowPreview;
         private readonly Action _onSaved;
 
         private Grid _rootGrid;
@@ -2614,6 +2673,11 @@ namespace WindowsTweaks.Launcher
         private CheckBox _disableNativeHostsChk;
         private ComboBox _posCombo;
         private ComboBox _backdropCombo;
+        private StackPanel _customBasePanel;
+        private ComboBox _customBaseCombo;
+        private Border _blurCard;
+        private Border _intensityCard;
+        private Border _opacityCard;
         private Slider _blurSlider;
         private Slider _intensitySlider;
         private Slider _opacitySlider;
@@ -2621,11 +2685,15 @@ namespace WindowsTweaks.Launcher
         private ComboBox _rightWidgetCombo;
         private TextBox _pinnedBox;
         private TextBox _noteBox;
+        private bool _suppressSync;
+        private bool _saved;
 
-        public LauncherSettingsWindow(string configPath, LauncherConfig cfg, Action onSaved)
+        public LauncherSettingsWindow(string configPath, LauncherConfig cfg, Action<LauncherConfig> onPreview, Action<LauncherConfig> onShowPreview, Action onSaved)
         {
             _configPath = configPath;
             _cfg = cfg;
+            _onPreview = onPreview;
+            _onShowPreview = onShowPreview;
             _onSaved = onSaved;
 
             Title = "Windows Tweaks - Launcher Settings";
@@ -2644,6 +2712,7 @@ namespace WindowsTweaks.Launcher
             Closed += delegate
             {
                 SystemEvents.UserPreferenceChanged -= OnSettingsThemeChanged;
+                if (!_saved && _onPreview != null) _onPreview(null);
             };
         }
 
@@ -2653,7 +2722,7 @@ namespace WindowsTweaks.Launcher
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    WinTheme.Refresh(Application.Current.Resources);
+                    WinTheme.Refresh(Application.Current.Resources, BuildWorkingCopy());
                     WinTheme.ApplyBackdrop(this, _rootGrid, false);
                 }));
             }
@@ -2718,18 +2787,49 @@ namespace WindowsTweaks.Launcher
             _posCombo.Items.Add("Top");
             _posCombo.Items.Add("Center");
             _posCombo.SelectedItem = _cfg.Position == "Center" ? "Center" : "Top";
+            _posCombo.SelectionChanged += delegate { if (!_suppressSync) EmitPreview(); };
             stack.Children.Add(_posCombo);
 
-            AddSectionLabel(stack, "Glass Blur & Transparency");
+            AddSectionLabel(stack, "Backdrop & Glass Blur");
             _backdropCombo = new ComboBox { Style = WinTheme.CreateComboStyle(), Margin = new Thickness(0, 0, 0, 8) };
-            string[] backdropOpts = new string[] { "GlassBlur", "FrostedAcrylic", "Mica", "Solid" };
+            string[] backdropOpts = new string[] { "GlassBlur", "FrostedAcrylic", "Mica", "Solid", "Custom" };
             for (int i = 0; i < backdropOpts.Length; i++) _backdropCombo.Items.Add(backdropOpts[i]);
-            _backdropCombo.SelectedItem = Array.IndexOf(backdropOpts, _cfg.BackdropStyle) >= 0 ? _cfg.BackdropStyle : "GlassBlur";
-            stack.Children.Add(_backdropCombo);
+            string initialPreset = Array.IndexOf(backdropOpts, _cfg.BackdropStyle) >= 0 ? _cfg.BackdropStyle : "GlassBlur";
 
-            _blurSlider = AddSliderCard(stack, "Blur (0 = clear glass)", 0, 100, _cfg.GlassBlur);
-            _intensitySlider = AddSliderCard(stack, "Intensity (frost contrast)", 0, 100, _cfg.GlassIntensity);
-            _opacitySlider = AddSliderCard(stack, "Opacity", 10, 100, _cfg.GlassOpacity);
+            _customBasePanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+            TextBlock baseLbl = new TextBlock { Text = "Base Effect (for Custom preset)", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) };
+            baseLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            _customBaseCombo = new ComboBox { Style = WinTheme.CreateComboStyle() };
+            string[] baseOpts = new string[] { "GlassBlur", "FrostedAcrylic", "Mica", "Solid" };
+            for (int i = 0; i < baseOpts.Length; i++) _customBaseCombo.Items.Add(baseOpts[i]);
+            string initialBase = string.Equals(initialPreset, "Custom", StringComparison.OrdinalIgnoreCase)
+                ? LauncherConfig.NormalizeBaseBackdrop(_cfg.CustomBackdropBase)
+                : LauncherConfig.NormalizeBaseBackdrop(initialPreset);
+            _customBaseCombo.SelectedItem = initialBase;
+            _customBasePanel.Children.Add(baseLbl);
+            _customBasePanel.Children.Add(_customBaseCombo);
+
+            _suppressSync = true;
+            _backdropCombo.SelectedItem = initialPreset;
+            stack.Children.Add(_backdropCombo);
+            stack.Children.Add(_customBasePanel);
+
+            _blurSlider = AddSliderCard(stack, "Blur (0 = clear glass)", 0, 100, _cfg.GlassBlur, out _blurCard);
+            _intensitySlider = AddSliderCard(stack, "Intensity (frost contrast)", 0, 100, _cfg.GlassIntensity, out _intensityCard);
+            _opacitySlider = AddSliderCard(stack, "Opacity", 10, 100, _cfg.GlassOpacity, out _opacityCard);
+            UpdateBackdropControlsVisibility();
+            _suppressSync = false;
+
+            _backdropCombo.SelectionChanged += OnPresetChanged;
+            _customBaseCombo.SelectionChanged += delegate
+            {
+                if (_suppressSync) return;
+                UpdateBackdropControlsVisibility();
+                EmitPreview();
+            };
+            AttachBackdropSlider(_blurSlider);
+            AttachBackdropSlider(_intensitySlider);
+            AttachBackdropSlider(_opacitySlider);
 
             AddSectionLabel(stack, "Side Widgets (Off by default)");
             Grid wg = new Grid { Margin = new Thickness(0, 0, 0, 12) };
@@ -2743,6 +2843,7 @@ namespace WindowsTweaks.Launcher
             _leftWidgetCombo = new ComboBox { Style = WinTheme.CreateComboStyle() };
             for (int i = 0; i < widgetOpts.Length; i++) _leftWidgetCombo.Items.Add(widgetOpts[i]);
             _leftWidgetCombo.SelectedItem = Array.IndexOf(widgetOpts, _cfg.LeftWidget) >= 0 ? _cfg.LeftWidget : "None";
+            _leftWidgetCombo.SelectionChanged += delegate { if (!_suppressSync) EmitPreview(); };
             lp.Children.Add(_leftWidgetCombo);
             Grid.SetColumn(lp, 0);
 
@@ -2751,6 +2852,7 @@ namespace WindowsTweaks.Launcher
             _rightWidgetCombo = new ComboBox { Style = WinTheme.CreateComboStyle() };
             for (int i = 0; i < widgetOpts.Length; i++) _rightWidgetCombo.Items.Add(widgetOpts[i]);
             _rightWidgetCombo.SelectedItem = Array.IndexOf(widgetOpts, _cfg.RightWidget) >= 0 ? _cfg.RightWidget : "None";
+            _rightWidgetCombo.SelectionChanged += delegate { if (!_suppressSync) EmitPreview(); };
             rp.Children.Add(_rightWidgetCombo);
             Grid.SetColumn(rp, 2);
 
@@ -2766,17 +2868,138 @@ namespace WindowsTweaks.Launcher
             _noteBox = new TextBox { Text = _cfg.CustomNote ?? "", Style = WinTheme.CreateTextBoxStyle(true), AcceptsReturn = true, Height = 84, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 8) };
             stack.Children.Add(_noteBox);
 
-            StackPanel footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-            Grid.SetRow(footer, 1);
+            Grid footerGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetRow(footerGrid, 1);
+
+            Button previewBtn = new Button
+            {
+                Content = "Preview",
+                Style = WinTheme.CreateButtonStyle(false),
+                MinWidth = 88,
+                ToolTip = "Open launcher to preview unsaved changes (without applying)"
+            };
+            previewBtn.Click += delegate
+            {
+                if (_onShowPreview != null) _onShowPreview(BuildWorkingCopy());
+            };
+            Grid.SetColumn(previewBtn, 0);
+            footerGrid.Children.Add(previewBtn);
+
+            StackPanel rightBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             Button cancelBtn = new Button { Content = "Cancel", Style = WinTheme.CreateButtonStyle(false), Margin = new Thickness(0, 0, 8, 0), MinWidth = 88 };
             cancelBtn.Click += delegate { Close(); };
             Button saveBtn = new Button { Content = "Save & Apply", Style = WinTheme.CreateButtonStyle(true), MinWidth = 104 };
             saveBtn.Click += OnSave;
-            footer.Children.Add(cancelBtn);
-            footer.Children.Add(saveBtn);
-            _rootGrid.Children.Add(footer);
+            rightBtns.Children.Add(cancelBtn);
+            rightBtns.Children.Add(saveBtn);
+            Grid.SetColumn(rightBtns, 2);
+            footerGrid.Children.Add(rightBtns);
+            _rootGrid.Children.Add(footerGrid);
 
             Content = _rootGrid;
+        }
+
+        private void OnPresetChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressSync || _backdropCombo.SelectedItem == null) return;
+            string sel = _backdropCombo.SelectedItem.ToString();
+            if (!string.Equals(sel, "Custom", StringComparison.OrdinalIgnoreCase))
+            {
+                int blur, intensity, opacity;
+                LauncherConfig.GetPresetValues(sel, out blur, out intensity, out opacity);
+                _suppressSync = true;
+                _customBaseCombo.SelectedItem = LauncherConfig.NormalizeBaseBackdrop(sel);
+                _blurSlider.Value = blur;
+                _intensitySlider.Value = intensity;
+                _opacitySlider.Value = opacity;
+                _suppressSync = false;
+            }
+            UpdateBackdropControlsVisibility();
+            EmitPreview();
+        }
+
+        private void AttachBackdropSlider(Slider slider)
+        {
+            slider.ValueChanged += delegate
+            {
+                if (_suppressSync) return;
+                string currentPreset = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
+                if (!string.Equals(currentPreset, "Custom", StringComparison.OrdinalIgnoreCase))
+                {
+                    _suppressSync = true;
+                    _customBaseCombo.SelectedItem = LauncherConfig.NormalizeBaseBackdrop(currentPreset);
+                    _backdropCombo.SelectedItem = "Custom";
+                    _suppressSync = false;
+                    UpdateBackdropControlsVisibility();
+                }
+                EmitPreview();
+            };
+        }
+
+        private void UpdateBackdropControlsVisibility()
+        {
+            string preset = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
+            bool isCustom = string.Equals(preset, "Custom", StringComparison.OrdinalIgnoreCase);
+            if (_customBasePanel != null)
+            {
+                _customBasePanel.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            string baseMode = isCustom
+                ? (_customBaseCombo.SelectedItem != null ? _customBaseCombo.SelectedItem.ToString() : "GlassBlur")
+                : preset;
+            bool showBlur = !string.Equals(baseMode, "Mica", StringComparison.OrdinalIgnoreCase)
+                         && !string.Equals(baseMode, "Solid", StringComparison.OrdinalIgnoreCase);
+            bool showIntensity = !string.Equals(baseMode, "Mica", StringComparison.OrdinalIgnoreCase);
+            if (_blurCard != null) _blurCard.Visibility = showBlur ? Visibility.Visible : Visibility.Collapsed;
+            if (_intensityCard != null) _intensityCard.Visibility = showIntensity ? Visibility.Visible : Visibility.Collapsed;
+            if (_opacityCard != null) _opacityCard.Visibility = Visibility.Visible;
+        }
+
+        private void EmitPreview()
+        {
+            if (_onPreview != null) _onPreview(BuildWorkingCopy());
+        }
+
+        private LauncherConfig BuildWorkingCopy()
+        {
+            LauncherConfig copy = _cfg.Clone();
+            ApplyFormToConfig(copy);
+            return copy;
+        }
+
+        private void ApplyFormToConfig(LauncherConfig target)
+        {
+            target.ReplaceStartMenu = _replaceStartChk.IsChecked == true;
+            target.IncludeMinimized = _minWinChk.IsChecked == true;
+            target.IncludeOtherDesktops = _otherDeskChk.IsChecked == true;
+            target.AnimateDesktopSwitch = _animChk.IsChecked == true;
+            target.EnableCalculator = _calcChk.IsChecked == true;
+            target.EnableShellPrefix = _shellChk.IsChecked == true;
+            target.EnableWebSearchPrefix = _webChk.IsChecked == true;
+            target.EnableSettingsSearch = _settingsSearchChk.IsChecked == true;
+            target.Position = _posCombo.SelectedItem != null ? _posCombo.SelectedItem.ToString() : "Top";
+            target.BackdropStyle = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
+            target.CustomBackdropBase = _customBaseCombo.SelectedItem != null
+                ? LauncherConfig.NormalizeBaseBackdrop(_customBaseCombo.SelectedItem.ToString())
+                : "GlassBlur";
+            target.GlassBlur = (int)Math.Round(_blurSlider.Value);
+            target.GlassIntensity = (int)Math.Round(_intensitySlider.Value);
+            target.GlassOpacity = (int)Math.Round(_opacitySlider.Value);
+            target.LeftWidget = _leftWidgetCombo.SelectedItem != null ? _leftWidgetCombo.SelectedItem.ToString() : "None";
+            target.RightWidget = _rightWidgetCombo.SelectedItem != null ? _rightWidgetCombo.SelectedItem.ToString() : "None";
+            target.CustomNote = _noteBox.Text ?? "";
+
+            target.PinnedApps.Clear();
+            string[] parts = (_pinnedBox.Text ?? "").Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string t = parts[i].Trim();
+                if (t.Length > 0) target.PinnedApps.Add(t);
+            }
         }
 
         private void AddSectionLabel(Panel p, string text)
@@ -2786,9 +3009,10 @@ namespace WindowsTweaks.Launcher
             p.Children.Add(tb);
         }
 
-        private Slider AddSliderCard(Panel parent, string title, int min, int max, int initial)
+        private Slider AddSliderCard(Panel parent, string title, int min, int max, int initial, out Border cardOut)
         {
             Border b = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6) };
+            cardOut = b;
             b.SetResourceReference(Border.BackgroundProperty, "CardBg");
             b.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
 
@@ -2874,30 +3098,8 @@ namespace WindowsTweaks.Launcher
 
         private void OnSave(object sender, RoutedEventArgs e)
         {
-            _cfg.ReplaceStartMenu = _replaceStartChk.IsChecked == true;
-            _cfg.IncludeMinimized = _minWinChk.IsChecked == true;
-            _cfg.IncludeOtherDesktops = _otherDeskChk.IsChecked == true;
-            _cfg.AnimateDesktopSwitch = _animChk.IsChecked == true;
-            _cfg.EnableCalculator = _calcChk.IsChecked == true;
-            _cfg.EnableShellPrefix = _shellChk.IsChecked == true;
-            _cfg.EnableWebSearchPrefix = _webChk.IsChecked == true;
-            _cfg.EnableSettingsSearch = _settingsSearchChk.IsChecked == true;
-            _cfg.Position = _posCombo.SelectedItem != null ? _posCombo.SelectedItem.ToString() : "Top";
-            _cfg.BackdropStyle = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
-            _cfg.GlassBlur = (int)Math.Round(_blurSlider.Value);
-            _cfg.GlassIntensity = (int)Math.Round(_intensitySlider.Value);
-            _cfg.GlassOpacity = (int)Math.Round(_opacitySlider.Value);
-            _cfg.LeftWidget = _leftWidgetCombo.SelectedItem != null ? _leftWidgetCombo.SelectedItem.ToString() : "None";
-            _cfg.RightWidget = _rightWidgetCombo.SelectedItem != null ? _rightWidgetCombo.SelectedItem.ToString() : "None";
-            _cfg.CustomNote = _noteBox.Text ?? "";
-
-            _cfg.PinnedApps.Clear();
-            string[] parts = (_pinnedBox.Text ?? "").Split(',');
-            for (int i = 0; i < parts.Length; i++)
-            {
-                string t = parts[i].Trim();
-                if (t.Length > 0) _cfg.PinnedApps.Add(t);
-            }
+            _saved = true;
+            ApplyFormToConfig(_cfg);
 
             LauncherStoreSave(_configPath, _cfg);
 
@@ -2947,6 +3149,8 @@ namespace WindowsTweaks.Launcher
     {
         private readonly string _configPath;
         private volatile LauncherConfig _cfg;
+        private volatile LauncherConfig _previewCfg;
+        private LauncherConfig EffectiveConfig { get { return _previewCfg ?? _cfg; } }
         private readonly List<LauncherItem> _displayed = new List<LauncherItem>();
         private int _selectedIndex;
         private DateTime _lastShownUtc = DateTime.MinValue;
@@ -3012,7 +3216,7 @@ namespace WindowsTweaks.Launcher
             {
                 if (IsVisible)
                 {
-                    WinTheme.ApplyLauncherBackdrop(this, _outerGrid, _cfg);
+                    WinTheme.ApplyLauncherBackdrop(this, _outerGrid, EffectiveConfig);
                 }
             };
             Deactivated += delegate
@@ -3038,7 +3242,7 @@ namespace WindowsTweaks.Launcher
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
             Native.StripCaptionButtons(hwnd);
-            WinTheme.ApplyLauncherBackdrop(this, _outerGrid, _cfg);
+            WinTheme.ApplyLauncherBackdrop(this, _outerGrid, EffectiveConfig);
         }
 
         private void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -3047,7 +3251,7 @@ namespace WindowsTweaks.Launcher
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    WinTheme.Refresh(Application.Current.Resources, _cfg);
+                    WinTheme.Refresh(Application.Current.Resources, EffectiveConfig);
                     ApplyLauncherVisuals();
                 }));
             }
@@ -3201,23 +3405,63 @@ namespace WindowsTweaks.Launcher
         public void ReloadConfig()
         {
             FlushNoteSave();
+            _previewCfg = null;
             _cfg = LauncherConfig.LoadOrSeed(_configPath);
-            WinTheme.Refresh(Application.Current.Resources, _cfg);
+            Topmost = true;
+            WinTheme.Refresh(Application.Current.Resources, EffectiveConfig);
             ApplyWidgetConfig();
             ApplyLauncherVisuals();
-            if (IsVisible) RefreshResults();
+            if (IsVisible)
+            {
+                UpdateLayout();
+                PositionOnActiveMonitor(true);
+                RefreshResults();
+            }
+        }
+
+        public void ApplyPreviewConfig(LauncherConfig previewCfg)
+        {
+            _previewCfg = previewCfg;
+            LauncherConfig active = EffectiveConfig;
+            WinTheme.Refresh(Application.Current.Resources, active);
+            ApplyWidgetConfig();
+            ApplyLauncherVisuals();
+            if (previewCfg == null)
+            {
+                Topmost = true;
+            }
+            if (IsVisible)
+            {
+                UpdateLayout();
+                PositionOnActiveMonitor(true);
+                RefreshResults();
+                Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(delegate
+                {
+                    if (IsVisible)
+                    {
+                        WinTheme.ApplyLauncherBackdrop(this, _outerGrid, EffectiveConfig);
+                        if (_mainFrame != null) _mainFrame.InvalidateVisual();
+                    }
+                }));
+            }
         }
 
         private void ApplyWidgetConfig()
         {
-            _leftWidget.Configure(_cfg.LeftWidget, _cfg, HideLauncher, OnNoteEdited);
-            _rightWidget.Configure(_cfg.RightWidget, _cfg, HideLauncher, OnNoteEdited);
+            LauncherConfig active = EffectiveConfig;
+            _leftWidget.Configure(active.LeftWidget, active, HideLauncher, OnNoteEdited);
+            _rightWidget.Configure(active.RightWidget, active, HideLauncher, OnNoteEdited);
             if (_leftDivider != null) _leftDivider.Visibility = _leftWidget.View.Visibility;
             if (_rightDivider != null) _rightDivider.Visibility = _rightWidget.View.Visibility;
         }
 
         private void OnNoteEdited(string text, bool flushNow)
         {
+            if (_previewCfg != null)
+            {
+                _previewCfg.CustomNote = text ?? "";
+                return;
+            }
             _cfg.CustomNote = text ?? "";
             _noteDirty = true;
             if (flushNow) FlushNoteSave();
@@ -3231,6 +3475,7 @@ namespace WindowsTweaks.Launcher
         private void FlushNoteSave()
         {
             if (_noteSaveTimer != null) _noteSaveTimer.Stop();
+            if (_previewCfg != null) return;
             string leftTxt = _leftWidget != null ? _leftWidget.CurrentNoteText() : null;
             string rightTxt = _rightWidget != null ? _rightWidget.CurrentNoteText() : null;
             string latest = leftTxt != null ? leftTxt : rightTxt;
@@ -3258,12 +3503,14 @@ namespace WindowsTweaks.Launcher
         {
             _lastShownUtc = DateTime.UtcNow;
             FlushNoteSave();
-            WinTheme.Refresh(Application.Current.Resources, _cfg);
+            LauncherConfig active = EffectiveConfig;
+            WinTheme.Refresh(Application.Current.Resources, active);
             ApplyWidgetConfig();
             _searchBox.Text = "";
             _selectedIndex = 0;
             RefreshResults();
 
+            Topmost = true;
             ApplyLauncherVisuals();
             PositionOnActiveMonitor(false);
             Show();
@@ -3280,7 +3527,7 @@ namespace WindowsTweaks.Launcher
             {
                 if (IsVisible)
                 {
-                    WinTheme.ApplyLauncherBackdrop(this, _outerGrid, _cfg);
+                    WinTheme.ApplyLauncherBackdrop(this, _outerGrid, EffectiveConfig);
                     if (_mainFrame != null) _mainFrame.InvalidateVisual();
                 }
             }));
@@ -3296,6 +3543,10 @@ namespace WindowsTweaks.Launcher
             FlushNoteSave();
             _widgetTimer.Stop();
             Hide();
+            if (!_closingForExit && _settingsWin != null && _settingsWin.IsVisible)
+            {
+                _settingsWin.Activate();
+            }
             Native.TrimWorkingSet();
         }
 
@@ -3308,10 +3559,16 @@ namespace WindowsTweaks.Launcher
                 _settingsWin.Activate();
                 return;
             }
-            _settingsWin = new LauncherSettingsWindow(_configPath, _cfg, delegate
+            _settingsWin = new LauncherSettingsWindow(
+                _configPath,
+                _cfg,
+                delegate(LauncherConfig previewCfg) { ApplyPreviewConfig(previewCfg); },
+                delegate(LauncherConfig previewCfg) { ApplyPreviewConfig(previewCfg); ShowLauncher(); },
+                delegate { ReloadConfig(); });
+            _settingsWin.Activated += delegate
             {
-                ReloadConfig();
-            });
+                if (IsVisible && Topmost) Topmost = false;
+            };
             _settingsWin.Show();
             _settingsWin.Activate();
         }
@@ -3362,7 +3619,7 @@ namespace WindowsTweaks.Launcher
             if (h <= 0) h = ActualHeight > 0 ? ActualHeight : 320;
 
             double targetLeft = workLeft + Math.Max(0, (workW - w) / 2.0);
-            double targetTop = _cfg.Position == "Center"
+            double targetTop = EffectiveConfig.Position == "Center"
                 ? workTop + Math.Max(20, (workH - h) / 2.0)
                 : workTop + Math.Max(24, workH * 0.14);
 
@@ -3376,13 +3633,14 @@ namespace WindowsTweaks.Launcher
             _resultsPanel.Children.Clear();
 
             IntPtr selfHwnd = new WindowInteropHelper(this).Handle;
+            LauncherConfig active = EffectiveConfig;
             string query = (_searchBox.Text ?? "").Trim();
-            List<LauncherItem> windows = SystemProviders.GetOpenWindows(_cfg, selfHwnd);
+            List<LauncherItem> windows = SystemProviders.GetOpenWindows(active, selfHwnd);
 
             if (query.Length == 0)
             {
                 // Empty search: show open/minimized windows for instant Ctrl+1..9 switching
-                for (int i = 0; i < windows.Count && _displayed.Count < _cfg.MaxResults; i++)
+                for (int i = 0; i < windows.Count && _displayed.Count < active.MaxResults; i++)
                 {
                     _displayed.Add(windows[i]);
                 }
@@ -3393,7 +3651,7 @@ namespace WindowsTweaks.Launcher
             else
             {
                 // Calculator (=expr or pure math)
-                if (_cfg.EnableCalculator)
+                if (active.EnableCalculator)
                 {
                     string mathExpr = query.StartsWith("=") ? query.Substring(1).Trim() : query;
                     double mathVal;
@@ -3411,7 +3669,7 @@ namespace WindowsTweaks.Launcher
                 }
 
                 // Shell command (> cmd)
-                if (_cfg.EnableShellPrefix && query.StartsWith(">") && query.Length > 1)
+                if (active.EnableShellPrefix && query.StartsWith(">") && query.Length > 1)
                 {
                     string cmd = query.Substring(1).Trim();
                     LauncherItem sh = new LauncherItem();
@@ -3425,7 +3683,7 @@ namespace WindowsTweaks.Launcher
                 }
 
                 // Web search (? query)
-                if (_cfg.EnableWebSearchPrefix && query.StartsWith("?") && query.Length > 1)
+                if (active.EnableWebSearchPrefix && query.StartsWith("?") && query.Length > 1)
                 {
                     string q = query.Substring(1).Trim();
                     LauncherItem web = new LauncherItem();
@@ -3461,7 +3719,7 @@ namespace WindowsTweaks.Launcher
                     }
                 }
 
-                if (_cfg.EnableSettingsSearch)
+                if (active.EnableSettingsSearch)
                 {
                     List<LauncherItem> settingsMatches = SystemProviders.GetMatchingSettings(query);
                     for (int i = 0; i < settingsMatches.Count; i++)
@@ -3471,7 +3729,7 @@ namespace WindowsTweaks.Launcher
                 }
 
                 candidates.Sort(delegate(LauncherItem a, LauncherItem b) { return b.Score.CompareTo(a.Score); });
-                for (int i = 0; i < candidates.Count && _displayed.Count < _cfg.MaxResults; i++)
+                for (int i = 0; i < candidates.Count && _displayed.Count < active.MaxResults; i++)
                 {
                     _displayed.Add(candidates[i]);
                 }
@@ -3713,7 +3971,7 @@ namespace WindowsTweaks.Launcher
         {
             if (index < 0 || index >= _displayed.Count) return;
             LauncherItem item = _displayed[index];
-            bool anim = _cfg.AnimateDesktopSwitch;
+            bool anim = EffectiveConfig.AnimateDesktopSwitch;
             HideLauncher();
 
             try
@@ -3768,7 +4026,7 @@ namespace WindowsTweaks.Launcher
             catch { }
         }
 
-        public LauncherConfig CurrentConfig { get { return _cfg; } }
+        public LauncherConfig CurrentConfig { get { return EffectiveConfig; } }
     }
 
     internal static class LauncherApp

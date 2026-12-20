@@ -3,6 +3,15 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.6.0 — Live Backdrop Preview, Mica Fix & Dynamic Preset Sliders
+
+### Added
+- **Live Appearance Preview (`launcher`)**: Adjusting presets, **Base Effect**, sliders, placement, or widgets in Launcher Settings now previews live on `CosmicLauncherWindow` without saving or modifying `launcher.json`. Added a **Preview** button in the Settings footer (alongside tapping `Win`) to open and inspect the launcher before committing; clicking **Cancel** or closing Settings reverts all changes cleanly.
+- **Custom Preset & Auto-Switching**: Added a `Custom` preset with a dynamically shown **Base Effect** selector (`GlassBlur`, `FrostedAcrylic`, `Mica`, `Solid`). Changing any preset syncs sliders to its preset defaults (`Mica` at `12%`, `Solid` at `96%`, `FrostedAcrylic` at `85/65/62`, `GlassBlur` at `70/55/72`) and hides/reveals applicable sliders (`Mica` hides `Blur` and `Intensity`; `Solid` hides `Blur`). Dragging any slider while a preset is selected automatically switches the dropdown to `Custom` while preserving the active Base Effect.
+
+### Fixed
+- **Mica Preset Rendering Solid Black**: Reduced the `LauncherSurfaceBg` tint overlay in `Mica` mode to an ultra-light neutral veil (`35%` scale around Mica Dark/Light base colors instead of `72%` near-black) and ensured `ResolveBackdropMode` resolves `Custom` base modes cleanly so genuine Windows 11 wallpaper Mica renders properly in both Light and Dark themes.
+
 ## v1.5.0 — Custom Glass Blur, Blur Drop Fix & Direct Windows Settings Search
 
 ### Added
