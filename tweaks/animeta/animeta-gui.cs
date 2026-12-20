@@ -792,7 +792,7 @@ namespace WindowsTweaks.Animeta
 
             TextBlock panicNote = new TextBlock
             {
-                Text = "Emergency Panic Shortcut: Ctrl + Alt + Shift + Backspace stops all Windows Tweaks and immediately reverts Windows to defaults.",
+                Text = "Emergency Panic Shortcut: Ctrl + Alt + Shift + Backspace shows a 5s auto-confirm prompt, requests Admin permission, disables tweaks/startup, and restores Windows defaults.",
                 FontSize = 11.5,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 14)
@@ -1416,7 +1416,13 @@ namespace WindowsTweaks.Animeta
 
             if (cmd == "--panic")
             {
-                PanicMode.Execute(null, false);
+                PanicMode.RunInteractive(null, false);
+                return 0;
+            }
+
+            if (cmd == "--panic-run")
+            {
+                PanicMode.ExecuteImmediate(null, false);
                 return 0;
             }
 

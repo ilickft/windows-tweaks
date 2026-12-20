@@ -1552,7 +1552,21 @@ namespace WindowsTweaks.Animeta
     internal static class PanicMode
     {
         private const string PanicMutexName = "Local\\KarioWindowsTweaksPanic";
+        public static int ConfirmDelaySeconds = 5;
         private static int _triggered;
+        private static int _promptApproved;
+        private static int _secondsLeft;
+        private static bool _alreadyAdmin;
+        private static bool _isDarkTheme;
+        private static int _dpi = 96;
+        private static IntPtr _dlgHwnd;
+        private static IntPtr _yesBtnHwnd;
+        private static IntPtr _cancelBtnHwnd;
+        private static IntPtr _fontTitle;
+        private static IntPtr _fontBody;
+        private static IntPtr _fontBold;
+        private static IntPtr _shieldIcon;
+        private static PanicNative.WndProc _wndProcRef;
 
         private static readonly string[] StopEventNames = new string[]
         {
@@ -1571,33 +1585,111 @@ namespace WindowsTweaks.Animeta
             "launcher"
         };
 
-        public static void TriggerAsync(Action localCleanup, bool exitProcessWhenDone)
+        private static readonly string[] StartupNames = new string[]
+        {
+            "WindowsTweaksWorkspace",
+            "WindowsTweaksShortcuts",
+            "WindowsTweaksLauncher",
+            "WindowsTweaksAnimeta",
+            "KarioWorkspace"
+        };
+
+        public static void TriggerAsync(Action localCleanup)
         {
             if (Interlocked.CompareExchange(ref _triggered, 1, 0) != 0) return;
             Thread t = new Thread(delegate()
             {
-                Execute(localCleanup, exitProcessWhenDone);
+                RunInteractive(localCleanup, true);
             });
             t.IsBackground = false;
             t.SetApartmentState(ApartmentState.STA);
             t.Start();
         }
 
-        public static void Execute(Action localCleanup, bool exitProcessWhenDone)
+        public static void RunInteractive(Action localCleanup, bool exitProcessWhenDone)
         {
             bool createdNew = false;
             Mutex gate = null;
+            bool approved = false;
             try
             {
                 gate = new Mutex(true, PanicMutexName, out createdNew);
-                if (!createdNew) return;
+                if (!createdNew)
+                {
+                    Thread.Sleep(350);
+                    return;
+                }
 
+                bool isAdmin = AdminHelper.IsAdministrator();
+                approved = ShowConfirmPrompt(isAdmin);
+                if (!approved) return;
+
+                if (!isAdmin)
+                {
+                    string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+                    try
+                    {
+                        ProcessStartInfo psi = new ProcessStartInfo
+                        {
+                            FileName = selfExe,
+                            Arguments = "--panic-run",
+                            WindowStyle = ProcessWindowStyle.Hidden,
+                            UseShellExecute = true,
+                            Verb = "runas"
+                        };
+                        using (Process p = Process.Start(psi))
+                        {
+                            if (p != null) p.WaitForExit(30000);
+                        }
+                        if (exitProcessWhenDone) Environment.Exit(0);
+                        return;
+                    }
+                    catch
+                    {
+                        // UAC declined or unavailable: fall back to best-effort non-admin rescue without re-prompting UAC
+                        ExecuteCore(localCleanup, false, exitProcessWhenDone);
+                        return;
+                    }
+                }
+
+                ExecuteCore(localCleanup, true, exitProcessWhenDone);
+            }
+            catch { }
+            finally
+            {
+                if (gate != null)
+                {
+                    if (createdNew) { try { gate.ReleaseMutex(); } catch { } }
+                    gate.Dispose();
+                }
+                if (!approved)
+                {
+                    Interlocked.Exchange(ref _triggered, 0);
+                }
+            }
+        }
+
+        public static void ExecuteImmediate(Action localCleanup, bool exitProcessWhenDone)
+        {
+            ExecuteCore(localCleanup, AdminHelper.IsAdministrator(), exitProcessWhenDone);
+        }
+
+        public static void Execute(Action localCleanup, bool exitProcessWhenDone)
+        {
+            RunInteractive(localCleanup, exitProcessWhenDone);
+        }
+
+        private static void ExecuteCore(Action localCleanup, bool canElevate, bool exitProcessWhenDone)
+        {
+            try
+            {
                 try { if (localCleanup != null) localCleanup(); } catch { }
 
+                DisableTweaksStartupAndConfigs(canElevate);
+                RestoreNativeStartHosts(canElevate);
+                StopAllOtherTweakProcesses(canElevate);
                 UncloakAndUnhideStuckWindows();
                 SystemEffectsGuard.ForceDefaultWindows();
-                RestoreNativeStartHostsIfDisabled();
-                StopAllTweakProcesses();
 
                 try
                 {
@@ -1609,16 +1701,457 @@ namespace WindowsTweaks.Animeta
             catch { }
             finally
             {
-                if (gate != null)
-                {
-                    if (createdNew) { try { gate.ReleaseMutex(); } catch { } }
-                    gate.Dispose();
-                }
                 if (exitProcessWhenDone)
                 {
                     Environment.Exit(0);
                 }
             }
+        }
+
+        public static bool ShowConfirmPrompt(bool alreadyAdmin)
+        {
+            _alreadyAdmin = alreadyAdmin;
+            _promptApproved = 0;
+            _secondsLeft = Math.Max(1, ConfirmDelaySeconds);
+            _isDarkTheme = DetectDarkTheme();
+
+            IntPtr screenDc = PanicNative.GetDC(IntPtr.Zero);
+            _dpi = screenDc != IntPtr.Zero ? PanicNative.GetDeviceCaps(screenDc, 90) : 96;
+            if (_dpi <= 0) _dpi = 96;
+            if (screenDc != IntPtr.Zero) PanicNative.ReleaseDC(IntPtr.Zero, screenDc);
+
+            string clsName = "WTPanicDlg_" + Process.GetCurrentProcess().Id + "_" + Environment.TickCount;
+            IntPtr hInst = PanicNative.GetModuleHandle(null);
+            _wndProcRef = new PanicNative.WndProc(DlgWndProc);
+
+            PanicNative.PN_WNDCLASSEX wc = new PanicNative.PN_WNDCLASSEX();
+            wc.cbSize = Marshal.SizeOf(typeof(PanicNative.PN_WNDCLASSEX));
+            wc.style = 0x0003;
+            wc.lpfnWndProc = _wndProcRef;
+            wc.hInstance = hInst;
+            wc.hCursor = PanicNative.LoadCursor(IntPtr.Zero, new IntPtr(32512));
+            wc.lpszClassName = clsName;
+
+            if (PanicNative.RegisterClassEx(ref wc) == 0) return false;
+
+            _fontTitle = CreateUiFont(S(20), 600);
+            _fontBody = CreateUiFont(S(14), 400);
+            _fontBold = CreateUiFont(S(14), 600);
+            _shieldIcon = PanicNative.LoadImage(IntPtr.Zero, new IntPtr(32518), 1, S(16), S(16), 0x8000);
+
+            try
+            {
+                uint exStyle = 0x00000008u | 0x00040000u; // WS_EX_TOPMOST | WS_EX_APPWINDOW
+                uint style = 0x80000000u | 0x00C00000u | 0x00080000u; // WS_POPUP | WS_CAPTION | WS_SYSMENU
+
+                int clientW = S(460);
+                int clientH = S(196);
+                PanicNative.PN_RECT wr = new PanicNative.PN_RECT { Left = 0, Top = 0, Right = clientW, Bottom = clientH };
+                PanicNative.AdjustWindowRectEx(ref wr, style, false, exStyle);
+                int winW = wr.Right - wr.Left;
+                int winH = wr.Bottom - wr.Top;
+
+                PanicNative.PN_RECT wa;
+                PanicNative.SystemParametersInfoRect(0x0030, 0, out wa, 0);
+                int x = wa.Left + Math.Max(0, (wa.Right - wa.Left - winW) / 2);
+                int y = wa.Top + Math.Max(0, (wa.Bottom - wa.Top - winH) / 2);
+
+                _dlgHwnd = PanicNative.CreateWindowEx(
+                    exStyle, clsName, "Windows Tweaks - Emergency Panic", style,
+                    x, y, winW, winH, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+
+                if (_dlgHwnd == IntPtr.Zero) return false;
+
+                int darkAttr = _isDarkTheme ? 1 : 0;
+                PanicNative.DwmSetWindowAttribute(_dlgHwnd, 20, ref darkAttr, 4);
+                int corner = 2;
+                PanicNative.DwmSetWindowAttribute(_dlgHwnd, 33, ref corner, 4);
+
+                int btnH = S(34);
+                int cancelW = S(108);
+                int yesW = S(214);
+                int pad = S(20);
+                int btnY = clientH - S(16) - btnH;
+                int cancelX = clientW - pad - cancelW;
+                int yesX = cancelX - S(10) - yesW;
+
+                _yesBtnHwnd = PanicNative.CreateWindowEx(
+                    0, "BUTTON", "", 0x5001000Bu,
+                    yesX, btnY, yesW, btnH, _dlgHwnd, new IntPtr(101), hInst, IntPtr.Zero);
+                _cancelBtnHwnd = PanicNative.CreateWindowEx(
+                    0, "BUTTON", "", 0x5001000Bu,
+                    cancelX, btnY, cancelW, btnH, _dlgHwnd, new IntPtr(102), hInst, IntPtr.Zero);
+
+                PanicNative.AllowSetForegroundWindow(0xFFFFFFFFu);
+                PanicNative.SetWindowPos(_dlgHwnd, new IntPtr(-1), x, y, winW, winH, 0x0040);
+                PanicNative.ShowWindow(_dlgHwnd, 5);
+                PanicNative.SetForegroundWindow(_dlgHwnd);
+                PanicNative.SetFocus(_yesBtnHwnd);
+                PanicNative.SetTimer(_dlgHwnd, new IntPtr(1), 1000, IntPtr.Zero);
+
+                PanicNative.PN_MSG msg;
+                while (PanicNative.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+                {
+                    if (msg.message == 0x0100) // WM_KEYDOWN
+                    {
+                        int vk = msg.wParam.ToInt32();
+                        if (vk == 0x1B || vk == 0x4E) // Esc or N
+                        {
+                            _promptApproved = 0;
+                            PanicNative.KillTimer(_dlgHwnd, new IntPtr(1));
+                            PanicNative.DestroyWindow(_dlgHwnd);
+                            continue;
+                        }
+                        if (vk == 0x0D || vk == 0x59) // Enter or Y
+                        {
+                            _promptApproved = 1;
+                            PanicNative.KillTimer(_dlgHwnd, new IntPtr(1));
+                            PanicNative.DestroyWindow(_dlgHwnd);
+                            continue;
+                        }
+                        if (vk == 0x09) // Tab
+                        {
+                            IntPtr cur = PanicNative.GetFocus();
+                            PanicNative.SetFocus(cur == _yesBtnHwnd ? _cancelBtnHwnd : _yesBtnHwnd);
+                            PanicNative.InvalidateRect(_yesBtnHwnd, IntPtr.Zero, false);
+                            PanicNative.InvalidateRect(_cancelBtnHwnd, IntPtr.Zero, false);
+                            continue;
+                        }
+                    }
+                    PanicNative.TranslateMessage(ref msg);
+                    PanicNative.DispatchMessage(ref msg);
+                }
+
+                return _promptApproved != 0;
+            }
+            finally
+            {
+                _dlgHwnd = IntPtr.Zero;
+                _yesBtnHwnd = IntPtr.Zero;
+                _cancelBtnHwnd = IntPtr.Zero;
+                if (_fontTitle != IntPtr.Zero) { PanicNative.DeleteObject(_fontTitle); _fontTitle = IntPtr.Zero; }
+                if (_fontBody != IntPtr.Zero) { PanicNative.DeleteObject(_fontBody); _fontBody = IntPtr.Zero; }
+                if (_fontBold != IntPtr.Zero) { PanicNative.DeleteObject(_fontBold); _fontBold = IntPtr.Zero; }
+                PanicNative.UnregisterClass(clsName, hInst);
+            }
+        }
+
+        private static IntPtr DlgWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+        {
+            switch (msg)
+            {
+                case 0x0014: // WM_ERASEBKGND
+                    return new IntPtr(1);
+
+                case 0x000F: // WM_PAINT
+                {
+                    PanicNative.PN_PAINTSTRUCT ps;
+                    IntPtr hdc = PanicNative.BeginPaint(hwnd, out ps);
+                    if (hdc != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            PanicNative.PN_RECT rc;
+                            PanicNative.GetClientRect(hwnd, out rc);
+                            uint bgCol = _isDarkTheme ? 0x00202020u : 0x00F3F3F3u;
+                            uint footCol = _isDarkTheme ? 0x00171717u : 0x00E8E8E8u;
+                            uint titleCol = _isDarkTheme ? 0x00F5F5F5u : 0x001A1A1Au;
+                            uint bodyCol = _isDarkTheme ? 0x00C8C8C8u : 0x00454545u;
+                            uint countCol = _isDarkTheme ? 0x0078B8FFu : 0x00B82818u;
+
+                            IntPtr bgBrush = PanicNative.CreateSolidBrush(bgCol);
+                            IntPtr footBrush = PanicNative.CreateSolidBrush(footCol);
+                            int footTop = rc.Bottom - S(64);
+                            PanicNative.PN_RECT topRc = new PanicNative.PN_RECT { Left = 0, Top = 0, Right = rc.Right, Bottom = footTop };
+                            PanicNative.PN_RECT botRc = new PanicNative.PN_RECT { Left = 0, Top = footTop, Right = rc.Right, Bottom = rc.Bottom };
+                            PanicNative.FillRect(hdc, ref topRc, bgBrush);
+                            PanicNative.FillRect(hdc, ref botRc, footBrush);
+                            PanicNative.DeleteObject(bgBrush);
+                            PanicNative.DeleteObject(footBrush);
+
+                            PanicNative.SetBkMode(hdc, 1);
+                            IntPtr oldFont = PanicNative.SelectObject(hdc, _fontTitle);
+                            PanicNative.SetTextColor(hdc, titleCol);
+                            PanicNative.PN_RECT tr = new PanicNative.PN_RECT { Left = S(20), Top = S(18), Right = rc.Right - S(20), Bottom = S(48) };
+                            PanicNative.DrawText(hdc, "Disable All Tweaks & Restore Windows?", -1, ref tr, 0x0010);
+
+                            PanicNative.SelectObject(hdc, _fontBody);
+                            PanicNative.SetTextColor(hdc, bodyCol);
+                            PanicNative.PN_RECT br = new PanicNative.PN_RECT { Left = S(20), Top = S(50), Right = rc.Right - S(20), Bottom = S(104) };
+                            PanicNative.DrawText(hdc,
+                                "Stops running tweaks, disables startup tasks, unlocks stuck windows, and restores native Windows defaults.",
+                                -1, ref br, 0x0010);
+
+                            PanicNative.SelectObject(hdc, _fontBold);
+                            PanicNative.SetTextColor(hdc, countCol);
+                            string sub = _alreadyAdmin
+                                ? "Auto-confirming in " + _secondsLeft + "s  (Enter = Now, Esc = Cancel)"
+                                : "Requests Administrator permission after " + _secondsLeft + "s  (Esc = Cancel)";
+                            PanicNative.PN_RECT sr = new PanicNative.PN_RECT { Left = S(20), Top = S(102), Right = rc.Right - S(20), Bottom = footTop - S(4) };
+                            PanicNative.DrawText(hdc, sub, -1, ref sr, 0x0010);
+                            PanicNative.SelectObject(hdc, oldFont);
+                        }
+                        finally
+                        {
+                            PanicNative.EndPaint(hwnd, ref ps);
+                        }
+                    }
+                    return IntPtr.Zero;
+                }
+
+                case 0x002B: // WM_DRAWITEM
+                {
+                    PanicNative.PN_DRAWITEMSTRUCT dis = (PanicNative.PN_DRAWITEMSTRUCT)Marshal.PtrToStructure(lParam, typeof(PanicNative.PN_DRAWITEMSTRUCT));
+                    DrawDialogButton(dis);
+                    return new IntPtr(1);
+                }
+
+                case 0x0113: // WM_TIMER
+                {
+                    if (wParam.ToInt32() == 1)
+                    {
+                        _secondsLeft--;
+                        if (_secondsLeft <= 0)
+                        {
+                            _promptApproved = 1;
+                            PanicNative.KillTimer(hwnd, new IntPtr(1));
+                            PanicNative.DestroyWindow(hwnd);
+                        }
+                        else
+                        {
+                            if (_yesBtnHwnd != IntPtr.Zero) PanicNative.InvalidateRect(_yesBtnHwnd, IntPtr.Zero, false);
+                            PanicNative.PN_RECT sr = new PanicNative.PN_RECT { Left = S(20), Top = S(100), Right = S(440), Bottom = S(130) };
+                            PanicNative.InvalidateRect(hwnd, ref sr, false);
+                        }
+                    }
+                    return IntPtr.Zero;
+                }
+
+                case 0x0111: // WM_COMMAND
+                {
+                    int id = wParam.ToInt32() & 0xFFFF;
+                    if (id == 101 || id == 102)
+                    {
+                        _promptApproved = (id == 101) ? 1 : 0;
+                        PanicNative.KillTimer(hwnd, new IntPtr(1));
+                        PanicNative.DestroyWindow(hwnd);
+                    }
+                    return IntPtr.Zero;
+                }
+
+                case 0x0010: // WM_CLOSE
+                {
+                    _promptApproved = 0;
+                    PanicNative.KillTimer(hwnd, new IntPtr(1));
+                    PanicNative.DestroyWindow(hwnd);
+                    return IntPtr.Zero;
+                }
+
+                case 0x0002: // WM_DESTROY
+                {
+                    PanicNative.PostQuitMessage(0);
+                    return IntPtr.Zero;
+                }
+            }
+            return PanicNative.DefWindowProc(hwnd, msg, wParam, lParam);
+        }
+
+        private static void DrawDialogButton(PanicNative.PN_DRAWITEMSTRUCT dis)
+        {
+            bool isYes = dis.CtlID == 101;
+            bool pressed = (dis.itemState & 0x0001) != 0;
+            bool focused = (dis.itemState & 0x0010) != 0;
+
+            uint fillCol, borderCol, textCol;
+            if (isYes)
+            {
+                fillCol = pressed ? 0x0018229Au : 0x001C2BC4u;
+                borderCol = focused ? 0x00FFFFFFu : 0x003040E0u;
+                textCol = 0x00FFFFFFu;
+            }
+            else
+            {
+                fillCol = _isDarkTheme ? (pressed ? 0x003D3D3Du : 0x002F2F2Fu) : (pressed ? 0x00E0E0E0u : 0x00FFFFFFu);
+                borderCol = focused ? (_isDarkTheme ? 0x00D0D0D0u : 0x00303030u) : (_isDarkTheme ? 0x004A4A4Au : 0x00C8C8C8u);
+                textCol = _isDarkTheme ? 0x00F2F2F2u : 0x001A1A1Au;
+            }
+
+            IntPtr pen = PanicNative.CreatePen(0, 1, borderCol);
+            IntPtr brush = PanicNative.CreateSolidBrush(fillCol);
+            IntPtr oldPen = PanicNative.SelectObject(dis.hDC, pen);
+            IntPtr oldBrush = PanicNative.SelectObject(dis.hDC, brush);
+            IntPtr oldFont = PanicNative.SelectObject(dis.hDC, isYes ? _fontBold : _fontBody);
+
+            PanicNative.RoundRect(dis.hDC, dis.rcItem.Left, dis.rcItem.Top, dis.rcItem.Right, dis.rcItem.Bottom, S(6), S(6));
+            PanicNative.SetBkMode(dis.hDC, 1);
+            PanicNative.SetTextColor(dis.hDC, textCol);
+
+            PanicNative.PN_RECT tr = dis.rcItem;
+            string label;
+            if (isYes)
+            {
+                label = (_alreadyAdmin ? "Restore Defaults \u00B7 " : "Restore (Admin) \u00B7 ") + _secondsLeft + "s";
+                if (!_alreadyAdmin && _shieldIcon != IntPtr.Zero)
+                {
+                    int iconSz = S(16);
+                    int ix = dis.rcItem.Left + S(14);
+                    int iy = dis.rcItem.Top + Math.Max(0, (dis.rcItem.Bottom - dis.rcItem.Top - iconSz) / 2);
+                    PanicNative.DrawIconEx(dis.hDC, ix, iy, _shieldIcon, iconSz, iconSz, 0, IntPtr.Zero, 0x0003);
+                    tr.Left += S(22);
+                }
+            }
+            else
+            {
+                label = "Cancel (Esc)";
+            }
+
+            PanicNative.DrawText(dis.hDC, label, -1, ref tr, 0x0001 | 0x0004 | 0x0020);
+            PanicNative.SelectObject(dis.hDC, oldFont);
+            PanicNative.SelectObject(dis.hDC, oldBrush);
+            PanicNative.SelectObject(dis.hDC, oldPen);
+            PanicNative.DeleteObject(brush);
+            PanicNative.DeleteObject(pen);
+        }
+
+        private static int S(int px)
+        {
+            return (int)Math.Round(px * _dpi / 96.0);
+        }
+
+        private static IntPtr CreateUiFont(int height, int weight)
+        {
+            return PanicNative.CreateFont(-height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+        }
+
+        private static bool DetectDarkTheme()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", false))
+                {
+                    if (k != null)
+                    {
+                        object v = k.GetValue("AppsUseLightTheme");
+                        if (v != null) return Convert.ToInt32(v) == 0;
+                    }
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        public static void DisableConfigsInDir(string cfgDir)
+        {
+            if (string.IsNullOrEmpty(cfgDir) || !Directory.Exists(cfgDir)) return;
+            try
+            {
+                string animetaCfg = Path.Combine(cfgDir, "animeta.json");
+                if (File.Exists(animetaCfg))
+                {
+                    string raw = File.ReadAllText(animetaCfg, Encoding.UTF8);
+                    string next = System.Text.RegularExpressions.Regex.Replace(
+                        raw,
+                        @"(""enabled""\s*:\s*)true\b",
+                        "${1}false",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (!string.Equals(raw, next, StringComparison.Ordinal))
+                        File.WriteAllText(animetaCfg, next, Encoding.UTF8);
+                }
+            }
+            catch { }
+
+            try
+            {
+                string launcherCfg = Path.Combine(cfgDir, "launcher.json");
+                if (File.Exists(launcherCfg))
+                {
+                    string raw = File.ReadAllText(launcherCfg, Encoding.UTF8);
+                    string next = System.Text.RegularExpressions.Regex.Replace(
+                        raw,
+                        @"(""(?:replaceStartMenu|replaceTaskbarStartButton)""\s*:\s*)true\b",
+                        "${1}false",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (!string.Equals(raw, next, StringComparison.Ordinal))
+                        File.WriteAllText(launcherCfg, next, Encoding.UTF8);
+                }
+            }
+            catch { }
+        }
+
+        private static void DisableTweaksStartupAndConfigs(bool canElevate)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                {
+                    if (k != null)
+                    {
+                        for (int i = 0; i < StartupNames.Length; i++)
+                        {
+                            try { k.DeleteValue(StartupNames[i], false); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            for (int i = 0; i < StartupNames.Length; i++)
+            {
+                try
+                {
+                    if (!TaskExists(StartupNames[i])) continue;
+                    int rc = RunHiddenTool("schtasks.exe", "/Delete /TN \"" + StartupNames[i] + "\" /F", 5000, false);
+                    if (rc != 0 && canElevate && !AdminHelper.IsAdministrator())
+                    {
+                        RunHiddenTool("schtasks.exe", "/Delete /TN \"" + StartupNames[i] + "\" /F", 8000, true);
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                HashSet<string> dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                dirs.Add(Path.Combine(baseDir, "config"));
+                dirs.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "config")));
+                string localApp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "windows-tweaks", "config");
+                dirs.Add(localApp);
+                foreach (string d in dirs) DisableConfigsInDir(d);
+            }
+            catch { }
+        }
+
+        private static bool TaskExists(string taskName)
+        {
+            try
+            {
+                return RunHiddenTool("schtasks.exe", "/Query /TN \"" + taskName + "\"", 3000, false) == 0;
+            }
+            catch { return false; }
+        }
+
+        private static int RunHiddenTool(string exe, string args, int timeoutMs, bool runAs)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = args,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    UseShellExecute = runAs,
+                    CreateNoWindow = !runAs
+                };
+                if (runAs) psi.Verb = "runas";
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return -1;
+                    if (!p.WaitForExit(timeoutMs)) return -1;
+                    return p.ExitCode;
+                }
+            }
+            catch { return -1; }
         }
 
         private static void UncloakAndUnhideStuckWindows()
@@ -1632,10 +2165,14 @@ namespace WindowsTweaks.Animeta
                     Native.GetClassName(hwnd, sb, sb.Capacity);
                     string cls = sb.ToString();
                     if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
-                        cls == "Progman" || cls == "WorkerW" || cls == "AnimetaOverlayWnd")
+                        cls == "Progman" || cls == "WorkerW" || cls == "AnimetaOverlayWnd" ||
+                        cls == "AnimetaPreviewOverlay")
                     {
                         return true;
                     }
+
+                    int zero = 0;
+                    Native.DwmSetWindowAttribute(hwnd, 3, ref zero, sizeof(int));
 
                     int cloaked = 0;
                     if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && (cloaked & 1) != 0)
@@ -1663,62 +2200,140 @@ namespace WindowsTweaks.Animeta
             catch { }
         }
 
-        private static void RestoreNativeStartHostsIfDisabled()
+        private static string FindLauncherExe()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string cand1 = Path.Combine(baseDir, "launcher.exe");
+            if (File.Exists(cand1)) return cand1;
+            string cand2 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "windows-tweaks", "apps", "launcher.exe");
+            if (File.Exists(cand2)) return cand2;
+            return null;
+        }
+
+        private static bool NeedsNativeHostRestore()
         {
             try
             {
                 string sysApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SystemApps");
-                bool disabled = false;
                 if (Directory.Exists(sysApps))
                 {
                     string[] dirs = Directory.GetDirectories(sysApps);
-                    for (int i = 0; i < dirs.Length && !disabled; i++)
+                    for (int i = 0; i < dirs.Length; i++)
                     {
                         if (File.Exists(Path.Combine(dirs[i], "SearchHost.exe.bak")) ||
                             File.Exists(Path.Combine(dirs[i], "StartMenuExperienceHost.exe.bak")))
                         {
-                            disabled = true;
+                            return true;
                         }
                     }
                 }
-                if (!disabled)
+            }
+            catch { }
+
+            string[] hostNames = new string[] { "SearchHost.exe", "StartMenuExperienceHost.exe" };
+            for (int i = 0; i < hostNames.Length; i++)
+            {
+                try
                 {
-                    string[] hostNames = new string[] { "SearchHost.exe", "StartMenuExperienceHost.exe" };
-                    for (int i = 0; i < hostNames.Length && !disabled; i++)
+                    using (RegistryKey rk = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\" + hostNames[i] + @"\WindowsTweaksDisabled", false))
                     {
-                        try
+                        if (rk != null) return true;
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private static void RestoreNativeStartHosts(bool canElevate)
+        {
+            try
+            {
+                if (!NeedsNativeHostRestore()) return;
+
+                string launcherExe = FindLauncherExe();
+                if (!string.IsNullOrEmpty(launcherExe))
+                {
+                    if (AdminHelper.IsAdministrator() || canElevate)
+                    {
+                        int rc = RunHiddenTool(launcherExe, "--enable-native-hosts", 15000, !AdminHelper.IsAdministrator());
+                        if (rc == 0 && !NeedsNativeHostRestore()) return;
+                    }
+                }
+
+                if (!AdminHelper.IsAdministrator()) return;
+
+                // Direct inline Admin fallback if launcher.exe is missing or failed
+                string[] hostNames = new string[] { "SearchHost.exe", "StartMenuExperienceHost.exe" };
+                for (int i = 0; i < hostNames.Length; i++)
+                {
+                    string ifeoPath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\" + hostNames[i];
+                    try
+                    {
+                        using (RegistryKey ifeo = Registry.LocalMachine.OpenSubKey(ifeoPath, true))
                         {
-                            using (RegistryKey rk = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\" + hostNames[i] + @"\WindowsTweaksDisabled", false))
+                            if (ifeo != null && ifeo.OpenSubKey("WindowsTweaksDisabled", false) != null)
                             {
-                                if (rk != null) disabled = true;
+                                try { ifeo.DeleteValue("Debugger", false); } catch { }
+                                try { ifeo.DeleteSubKeyTree("WindowsTweaksDisabled"); } catch { }
                             }
                         }
-                        catch { }
                     }
+                    catch { }
                 }
-                if (!disabled) return;
 
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string launcherExe = Path.Combine(baseDir, "launcher.exe");
-                if (!File.Exists(launcherExe)) return;
-
-                ProcessStartInfo psi = new ProcessStartInfo
+                string sysApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SystemApps");
+                string backupDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "windows-tweaks", "launcher-acl-backups");
+                if (Directory.Exists(sysApps))
                 {
-                    FileName = launcherExe,
-                    Arguments = "--enable-native-hosts",
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                    UseShellExecute = true
-                };
-                if (!AdminHelper.IsAdministrator()) psi.Verb = "runas";
-                using (Process p = Process.Start(psi))
-                {
-                    if (p != null) p.WaitForExit(6000);
+                    string[] dirs = Directory.GetDirectories(sysApps);
+                    for (int i = 0; i < dirs.Length; i++)
+                    {
+                        for (int j = 0; j < hostNames.Length; j++)
+                        {
+                            string cur = Path.Combine(dirs[i], hostNames[j]);
+                            string bak = cur + ".bak";
+                            if (File.Exists(bak))
+                            {
+                                try
+                                {
+                                    if (!File.Exists(cur)) File.Move(bak, cur);
+                                    else File.Delete(bak);
+                                }
+                                catch { }
+                            }
+                            if (File.Exists(cur))
+                            {
+                                string aclName = (hostNames[j].StartsWith("SearchHost", StringComparison.OrdinalIgnoreCase) ? "SearchHost" : "StartMenuExperienceHost") + ".acl";
+                                string aclFile = Path.Combine(backupDir, aclName);
+                                if (File.Exists(aclFile))
+                                {
+                                    int rc = RunHiddenTool("icacls.exe", "\"" + dirs[i] + "\" /restore \"" + aclFile + "\" /Q", 5000, false);
+                                    if (rc != 0) RestoreHostFallbackAcls(cur);
+                                    try { File.Delete(aclFile); } catch { }
+                                }
+                                else
+                                {
+                                    RestoreHostFallbackAcls(cur);
+                                }
+                                RunHiddenTool("icacls.exe", "\"" + cur + "\" /setowner \"NT SERVICE\\TrustedInstaller\" /Q", 5000, false);
+                            }
+                        }
+                    }
                 }
             }
             catch { }
         }
 
-        private static void StopAllTweakProcesses()
+        private static void RestoreHostFallbackAcls(string fullPath)
+        {
+            RunHiddenTool("icacls.exe", "\"" + fullPath + "\" /inheritance:d /Q", 5000, false);
+            RunHiddenTool("icacls.exe", "\"" + fullPath + "\" /grant \"NT SERVICE\\TrustedInstaller:(F)\" *S-1-5-32-544:(RX) *S-1-5-18:(RX) *S-1-5-32-545:(RX) *S-1-15-2-1:(RX) *S-1-15-2-2:(RX) /Q", 5000, false);
+            RunHiddenTool("icacls.exe", "\"" + fullPath + "\" /remove:g *S-1-5-32-544 /Q", 5000, false);
+            RunHiddenTool("icacls.exe", "\"" + fullPath + "\" /grant *S-1-5-32-544:(RX) /Q", 5000, false);
+        }
+
+        private static void StopAllOtherTweakProcesses(bool canElevate)
         {
             for (int i = 0; i < StopEventNames.Length; i++)
             {
@@ -1732,7 +2347,7 @@ namespace WindowsTweaks.Animeta
                 catch { }
             }
 
-            Thread.Sleep(250);
+            Thread.Sleep(350);
 
             int selfPid = Process.GetCurrentProcess().Id;
             List<int> elevatedPids = new List<int>();
@@ -1756,27 +2371,115 @@ namespace WindowsTweaks.Animeta
                 }
             }
 
-            if (elevatedPids.Count > 0)
+            if (elevatedPids.Count > 0 && canElevate && !AdminHelper.IsAdministrator())
             {
                 try
                 {
                     StringBuilder sb = new StringBuilder("/F");
                     for (int i = 0; i < elevatedPids.Count; i++) sb.Append(" /PID ").Append(elevatedPids[i]);
-                    ProcessStartInfo psi = new ProcessStartInfo
-                    {
-                        FileName = "taskkill.exe",
-                        Arguments = sb.ToString(),
-                        WindowStyle = ProcessWindowStyle.Hidden,
-                        UseShellExecute = true,
-                        Verb = "runas"
-                    };
-                    using (Process kp = Process.Start(psi))
-                    {
-                        if (kp != null) kp.WaitForExit(4000);
-                    }
+                    RunHiddenTool("taskkill.exe", sb.ToString(), 5000, true);
                 }
                 catch { }
             }
+        }
+
+        private static class PanicNative
+        {
+            public delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+            [StructLayout(LayoutKind.Sequential)]
+            public struct PN_RECT { public int Left, Top, Right, Bottom; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            public struct PN_POINT { public int X, Y; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            public struct PN_MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public PN_POINT pt; }
+
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct PN_WNDCLASSEX
+            {
+                public int cbSize;
+                public uint style;
+                public WndProc lpfnWndProc;
+                public int cbClsExtra;
+                public int cbWndExtra;
+                public IntPtr hInstance;
+                public IntPtr hIcon;
+                public IntPtr hCursor;
+                public IntPtr hbrBackground;
+                public string lpszMenuName;
+                public string lpszClassName;
+                public IntPtr hIconSm;
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            public struct PN_PAINTSTRUCT
+            {
+                public IntPtr hdc;
+                public int fErase;
+                public PN_RECT rcPaint;
+                public int fRestore;
+                public int fIncUpdate;
+                public int r0, r1, r2, r3, r4, r5, r6, r7;
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            public struct PN_DRAWITEMSTRUCT
+            {
+                public uint CtlType;
+                public uint CtlID;
+                public uint itemID;
+                public uint itemAction;
+                public uint itemState;
+                public IntPtr hwndItem;
+                public IntPtr hDC;
+                public PN_RECT rcItem;
+                public IntPtr itemData;
+            }
+
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string lpModuleName);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern ushort RegisterClassEx(ref PN_WNDCLASSEX lpwcx);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool UnregisterClass(string lpClassName, IntPtr hInstance);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateWindowEx(uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle, int X, int Y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr DefWindowProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern void PostQuitMessage(int nExitCode);
+            [DllImport("user32.dll")] public static extern int GetMessage(out PN_MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+            [DllImport("user32.dll")] public static extern bool TranslateMessage(ref PN_MSG lpMsg);
+            [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref PN_MSG lpMsg);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint dwProcessId);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+            [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern IntPtr GetFocus();
+            [DllImport("user32.dll")] public static extern IntPtr SetTimer(IntPtr hWnd, IntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+            [DllImport("user32.dll")] public static extern bool KillTimer(IntPtr hWnd, IntPtr uIDEvent);
+            [DllImport("user32.dll")] public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+            [DllImport("user32.dll")] public static extern bool InvalidateRect(IntPtr hWnd, ref PN_RECT lpRect, bool bErase);
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out PN_RECT lpRect);
+            [DllImport("user32.dll")] public static extern bool AdjustWindowRectEx(ref PN_RECT lpRect, uint dwStyle, bool bMenu, uint dwExStyle);
+            [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] public static extern bool SystemParametersInfoRect(uint uiAction, uint uiParam, out PN_RECT pvParam, uint fWinIni);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadImage(IntPtr hInst, IntPtr lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+            [DllImport("user32.dll")] public static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, IntPtr hbrFlickerFreeDraw, uint diFlags);
+            [DllImport("user32.dll")] public static extern IntPtr BeginPaint(IntPtr hwnd, out PN_PAINTSTRUCT lpPaint);
+            [DllImport("user32.dll")] public static extern bool EndPaint(IntPtr hWnd, ref PN_PAINTSTRUCT lpPaint);
+            [DllImport("user32.dll")] public static extern int FillRect(IntPtr hDC, ref PN_RECT lprc, IntPtr hbr);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int DrawText(IntPtr hDC, string lpchText, int nCount, ref PN_RECT lpRect, uint uFormat);
+            [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+            [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
+            [DllImport("gdi32.dll")] public static extern IntPtr CreateSolidBrush(uint crColor);
+            [DllImport("gdi32.dll")] public static extern IntPtr CreatePen(int fnPenStyle, int nWidth, uint crColor);
+            [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+            [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr hObject);
+            [DllImport("gdi32.dll")] public static extern bool RoundRect(IntPtr hdc, int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidth, int nHeight);
+            [DllImport("gdi32.dll")] public static extern int SetBkMode(IntPtr hdc, int iBkMode);
+            [DllImport("gdi32.dll")] public static extern uint SetTextColor(IntPtr hdc, uint crColor);
+            [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateFont(int nHeight, int nWidth, int nEscapement, int nOrientation, int fnWeight, uint fdwItalic, uint fdwUnderline, uint fdwStrikeOut, uint fdwCharSet, uint fdwOutputPrecision, uint fdwClipPrecision, uint fdwQuality, uint fdwPitchAndFamily, string lpszFace);
+            [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
         }
     }
 

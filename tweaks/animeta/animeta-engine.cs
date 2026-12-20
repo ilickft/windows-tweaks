@@ -2344,7 +2344,7 @@ namespace WindowsTweaks.Animeta
                         PanicMode.TriggerAsync(delegate
                         {
                             CleanupOnExit();
-                        }, true);
+                        });
                         return new IntPtr(1);
                     }
 

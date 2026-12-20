@@ -3,6 +3,20 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.12.0 — Panic Mode Confirmation Prompt, Admin Restore & Bug Fixes
+
+### Added
+- **5-Second Auto-Confirm Prompt & Admin Elevation (`workspace`, `shortcuts`, `launcher`, `animeta`)**:
+  - Pressing **`Ctrl + Alt + Shift + Backspace`** now displays a topmost dark/light-themed confirmation dialog with a **5-second countdown** (`Enter` / `Y` = immediate restore, `Esc` / `N` / Close = cancel and keep all tweaks running).
+  - After approval (manual or automatic at `5s`), standard-user daemons elevate via Windows UAC (`--panic-run`) to perform a complete Administrator restore, falling back cleanly to non-admin rescue if UAC is declined without nagging with duplicate UAC dialogs.
+
+### Fixed
+- **Panic Mode Bugs & Incomplete Restore (`workspace`, `shortcuts`, `launcher`, `animeta`)**:
+  - Fixed shared mutex `Local\KarioWindowsTweaksPanic` contention causing losing tweak daemons to execute `finally { Environment.Exit(0); }` immediately before prompt confirmation and fixed `_triggered` staying permanently locked if cancelled.
+  - Added complete disabling across restarts by removing `HKCU\...\Run` entries and Scheduled Tasks (`WindowsTweaks*`, `KarioWorkspace`) and disabling `animeta.json` (`enabled = false`) and `launcher.json` (`replaceStartMenu = false`, `replaceTaskbarStartButton = false`) while keeping user shortcuts/notes intact.
+  - Fixed `workspace`, `shortcuts`, and `launcher` panic handlers missing elevated `taskkill /F /PID` for Admin daemons, missing `SPI_SETANIMATION` (`0x0049`) + `VisualEffects` (`AnimateMinMax` / `DropShadow`) + saved key cleanup, missing `DWMWA_TRANSITIONS_FORCEDISABLED` reset in `animeta`, and missing inline `SystemApps` / `IFEO` / `icacls` fallback if `launcher.exe` is absent.
+  - Fixed process termination order so other daemons stop before resetting system visual defaults (preventing `animeta` from re-disabling `MinAnimate` / shadows mid-restore) and `launcher.exe --enable-native-hosts` finishes before `launcher` processes are killed.
+
 ## v1.11.1 — Prevent Minimized Apps From Popping Open on Desktop Switch
 
 ### Fixed
