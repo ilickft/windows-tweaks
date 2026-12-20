@@ -747,9 +747,19 @@ namespace WindowsTweaks.Animeta
             {
                 Style = WinTheme.CreateTextBoxStyle(),
                 Text = string.Join(", ", _cfg.ExcludedApps.ToArray()),
-                Margin = new Thickness(0, 0, 0, 14)
+                Margin = new Thickness(0, 0, 0, 10)
             };
             stack.Children.Add(_excludedBox);
+
+            TextBlock panicNote = new TextBlock
+            {
+                Text = "Emergency Panic Shortcut: Ctrl + Alt + Shift + Backspace stops all Windows Tweaks and immediately reverts Windows to defaults.",
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            panicNote.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            stack.Children.Add(panicNote);
 
             // Footer buttons
             Grid footer = new Grid { Margin = new Thickness(0, 12, 0, 0) };
@@ -1331,6 +1341,12 @@ namespace WindowsTweaks.Animeta
             if (cmd == "--restore-system")
             {
                 SystemEffectsGuard.RestoreAll();
+                return 0;
+            }
+
+            if (cmd == "--panic")
+            {
+                PanicMode.Execute(null, false);
                 return 0;
             }
 

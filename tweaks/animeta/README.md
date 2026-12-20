@@ -19,12 +19,13 @@ Non-technical users can simply double-click **`animeta.exe`** or run `animeta` t
 - Dropdowns for Open, Minimize, Taskbar Close, and Destroy animations + duration/curve/slice sliders
 - **Run as Administrator** option to animate elevated apps (Task Manager, Admin Terminal, etc.)
 - **Disable Windows window shadows** while Animeta is active (enabled by default, toggleable in GUI; automatically restored on disable/stop/uninstall)
-- Excluded apps list & automatic fullscreen game/video skip
+- Excluded apps list (includes Roblox, Unity/Unreal/GLFW/DXGI game classes by default) & unpainted launch-frame / fullscreen game skip
+- **Emergency Panic Shortcut (`Ctrl + Alt + Shift + Backspace`)**: Immediately uncloaks/unhides all windows, restores native Windows animations & shadows (plus Windows Start/Search hosts if disabled), and stops all running `windows-tweaks` daemons.
 
 ```powershell
 animeta                    # Start daemon (if needed) & open Settings GUI
 animeta start [-Elevated]  # Start background animation engine
-animeta stop               # Stop background engine & restore Windows min-animate
+animeta stop               # Stop background engine & restore Windows animations/shadows
 animeta restart            # Rebuild if changed & restart
 animeta status             # Show PID, CPU, RAM, and active presets
 animeta preview destroy    # Trigger a quick standalone overlay preview

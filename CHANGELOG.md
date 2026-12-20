@@ -11,6 +11,13 @@ Feature updates increment the minor version (`v1.X.0`), and pushes to `main` aut
   - **Taskbar-Aware Close vs. Unique Destroy**: Closing a window whose app remains on the taskbar (pinned or has another open window) glides back into its taskbar slot (`Genie Close`); closing an unpinned app's final window triggers a fast **Kinetic Shred** (with `Shatter` and `Vaporize` presets) right where the window closed.
   - **Non-Nerd Windows 11 Settings GUI**: Double-clicking `animeta.exe` or running `animeta` starts the engine and opens a Mica Settings GUI featuring an interactive **Live Preview Stage**, **Test on Screen** button, preset selectors, duration/curve/slice sliders, excluded apps, and startup/Admin toggles.
 - **Workspace Drag-Follow (`workspace`)**: Dragging any window with the mouse while pressing `Win + 1..9` (or `Win + PageUp/Down` / `Win + MouseWheel`) now carries the dragged window along with the cursor onto the target virtual desktop (`drag_follow = true`).
+- **One-Line Uninstaller (`uninstall.ps1`) & Panic Mode (`Ctrl + Alt + Shift + Backspace`)**:
+  - Added [`uninstall.ps1`](uninstall.ps1) at the repository root (`irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/uninstall.ps1 | iex`, plus `-Tweak` / `-Select` and local `windows-tweaks-uninstall`) to stop all tweaks, restore native Windows animations, shadows, and Start/Search hosts, remove startup tasks/registry/PATH entries, and clean install files safely.
+  - Added global emergency Panic Mode hotkey **`Ctrl + Alt + Shift + Backspace`** across all 4 tweak daemons (`animeta`, `workspace`, `shortcuts`, `launcher`) to immediately uncloak/unhide stuck windows, restore Windows defaults, and terminate all tweaks.
+
+### Fixed
+- **Roblox / Game Launch White-Screen Glitch (`animeta`)**: Excluded Roblox and Direct3D/OpenGL/Vulkan game engine window classes (`WINDOWSCLIENT`, `UnityWndClass`, `UnrealWindow`, `GLFW30`, etc.) and `RobloxPlayerBeta.exe` / `Bloxstrap.exe` / `obs64.exe` from pre-create `WS_EX_LAYERED` hiding and `PrintWindow` capture, lowered the pre-hide timeout to `650 ms`, and required newly created windows to have painted non-white content before animating.
+- **System Animation & Shadow Restoration (`animeta`)**: Restored `DWMWA_TRANSITIONS_FORCEDISABLED`, `MinAnimate`, and `SPI_SETDROPSHADOW` on engine disable, stop, uninstall, and process exit.
 
 ## v1.9.0 — Taskbar Windows Button Replacement, Admin-Window Support & Updater Fixes
 

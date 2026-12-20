@@ -144,13 +144,21 @@ See [tweaks/workspace/README.md](tweaks/workspace/README.md), [tweaks/shortcuts/
 
 ---
 
+## Emergency Panic Shortcut
+
+If any animation, cloaked desktop, or fullscreen game/app ever glitches, press **`Ctrl + Alt + Shift + Backspace`** anywhere to immediately uncloak all windows, restore native Windows animations/shadows & Start/Search hosts, and stop all running tweaks.
+
 ## Uninstall
 
 ```powershell
-# Uninstall everything
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/install.ps1))) -Uninstall
+# One-line uninstall everything (restores Windows defaults)
+irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/uninstall.ps1 | iex
 
-# Or uninstall a single tweak
+# Interactive multi-select uninstall
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/uninstall.ps1))) -Select
+
+# Or uninstall locally / a single tweak
+windows-tweaks-uninstall
 workspace uninstall
 shortcuts uninstall
 launcher uninstall

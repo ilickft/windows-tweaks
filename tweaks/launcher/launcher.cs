@@ -38,6 +38,7 @@ namespace WindowsTweaks.Launcher
         public const int WM_SYSCOMMAND = 0x0112;
         public const int WM_QUIT = 0x0012;
 
+        public const int VK_BACK = 0x08;
         public const int VK_SHIFT = 0x10;
         public const int VK_CONTROL = 0x11;
         public const int VK_MENU = 0x12;
@@ -416,6 +417,18 @@ namespace WindowsTweaks.Launcher
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool Beep(uint dwFreq, uint dwDuration);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint pcrKey, out byte pbAlpha, out uint pdwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
 
         [DllImport("user32.dll")]
         public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
@@ -5745,6 +5758,138 @@ namespace WindowsTweaks.Launcher
             Native.SendInput(3, arr, Marshal.SizeOf(typeof(Native.INPUT)));
         }
 
+        private static int _panicTriggered;
+
+        private static void TriggerPanicMode()
+        {
+            if (Interlocked.CompareExchange(ref _panicTriggered, 1, 0) != 0) return;
+            Thread t = new Thread(delegate()
+            {
+                bool createdNew = false;
+                Mutex gate = null;
+                try
+                {
+                    gate = new Mutex(true, "Local\\KarioWindowsTweaksPanic", out createdNew);
+                    if (!createdNew) return;
+
+                    string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                    string animetaExe = System.IO.Path.Combine(baseDir, "animeta.exe");
+                    if (File.Exists(animetaExe))
+                    {
+                        try
+                        {
+                            ProcessStartInfo psi = new ProcessStartInfo
+                            {
+                                FileName = animetaExe,
+                                Arguments = "--restore-system",
+                                WindowStyle = ProcessWindowStyle.Hidden,
+                                UseShellExecute = false,
+                                CreateNoWindow = true
+                            };
+                            using (Process p = Process.Start(psi)) { if (p != null) p.WaitForExit(3000); }
+                        }
+                        catch { }
+                    }
+
+                    try
+                    {
+                        int zero = 0;
+                        Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+                        {
+                            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return true;
+                            Native.DwmSetWindowAttribute(hwnd, 3, ref zero, sizeof(int));
+                            int cloaked = 0;
+                            if (Native.DwmGetWindowAttribute(hwnd, 14, out cloaked, sizeof(int)) == 0 && (cloaked & 1) != 0)
+                                Native.DwmSetWindowAttribute(hwnd, 13, ref zero, sizeof(int));
+                            long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+                            if ((ex & 0x00080000L) != 0 && Native.IsWindowVisible(hwnd))
+                            {
+                                uint key; byte alpha; uint flags;
+                                if (Native.GetLayeredWindowAttributes(hwnd, out key, out alpha, out flags) && (flags & 2) != 0 && alpha == 0)
+                                    Native.SetLayeredWindowAttributes(hwnd, 0, 255, 2);
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                        Native.SystemParametersInfo(0x1025, 0, new IntPtr(1), 3);
+                        try
+                        {
+                            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Desktop\WindowMetrics"))
+                            {
+                                if (k != null) k.SetValue("MinAnimate", "1", RegistryValueKind.String);
+                            }
+                        }
+                        catch { }
+                    }
+                    catch { }
+
+                    if (NativeHostsManager.IsDisabled())
+                    {
+                        try
+                        {
+                            if (NativeHostsManager.IsAdministrator())
+                            {
+                                NativeHostsManager.Enable(NativeHostsManager.DiscoverTargets(), NativeHostsManager.BackupDir(), Registry.LocalMachine, NativeHostsManager.DefaultIfeoSubKey, true);
+                            }
+                            else
+                            {
+                                string selfExe = Process.GetCurrentProcess().MainModule.FileName;
+                                ProcessStartInfo lpsi = new ProcessStartInfo
+                                {
+                                    FileName = selfExe,
+                                    Arguments = "--enable-native-hosts",
+                                    WindowStyle = ProcessWindowStyle.Hidden,
+                                    UseShellExecute = true,
+                                    Verb = "runas"
+                                };
+                                using (Process lp = Process.Start(lpsi)) { if (lp != null) lp.WaitForExit(5000); }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    string[] stops = new string[]
+                    {
+                        "Local\\KarioAnimetaStop",
+                        "Local\\KarioWorkspaceStop",
+                        "Local\\WindowsTweaksShortcutsStop",
+                        "Local\\WindowsTweaksLauncherStop"
+                    };
+                    for (int i = 0; i < stops.Length; i++)
+                    {
+                        try { using (EventWaitHandle ev = EventWaitHandle.OpenExisting(stops[i])) ev.Set(); } catch { }
+                    }
+                    Thread.Sleep(250);
+
+                    int selfPid = Process.GetCurrentProcess().Id;
+                    string[] names = new string[] { "animeta", "workspace", "shortcuts", "shortcuts-ui", "launcher" };
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        Process[] ps = new Process[0];
+                        try { ps = Process.GetProcessesByName(names[i]); } catch { }
+                        for (int j = 0; j < ps.Length; j++)
+                        {
+                            try { if (ps[j].Id != selfPid) ps[j].Kill(); } catch { }
+                        }
+                    }
+
+                    try { Native.Beep(880, 70); Native.Beep(587, 110); } catch { }
+                }
+                catch { }
+                finally
+                {
+                    if (gate != null)
+                    {
+                        if (createdNew) { try { gate.ReleaseMutex(); } catch { } }
+                        gate.Dispose();
+                    }
+                    Environment.Exit(0);
+                }
+            });
+            t.IsBackground = false;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+        }
+
         private static IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0)
@@ -5798,6 +5943,16 @@ namespace WindowsTweaks.Launcher
                         }
                     }
                     return Native.CallNextHookEx(_kbdHook, nCode, wParam, lParam);
+                }
+
+                // Panic Mode: Ctrl + Alt + Shift + Backspace
+                if (isDown && vk == Native.VK_BACK &&
+                    ((Native.GetAsyncKeyState(Native.VK_CONTROL) & 0x8000) != 0) &&
+                    ((Native.GetAsyncKeyState(Native.VK_MENU) & 0x8000) != 0) &&
+                    ((Native.GetAsyncKeyState(Native.VK_SHIFT) & 0x8000) != 0))
+                {
+                    TriggerPanicMode();
+                    return new IntPtr(1);
                 }
 
                 // Any other key (including 0xFF mask injected by workspace/shortcuts tweaks!) invalidates solo-Win tap

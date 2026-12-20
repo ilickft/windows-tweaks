@@ -541,7 +541,7 @@ namespace WindowsTweaks.Animeta
 
     internal static class WindowFilter
     {
-        private static readonly HashSet<string> IgnoredClasses = new HashSet<string>(StringComparer.Ordinal)
+        private static readonly HashSet<string> IgnoredClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Shell_TrayWnd",
             "Shell_SecondaryTrayWnd",
@@ -559,10 +559,50 @@ namespace WindowsTweaks.Animeta
             "#32768",
             "tooltips_class32",
             "AnimetaOverlayWnd",
-            "AnimetaPreviewOverlay"
+            "AnimetaPreviewOverlay",
+            "WINDOWSCLIENT",
+            "UnityWndClass",
+            "UnrealWindow",
+            "SDL_app",
+            "GLFW30",
+            "LWJGL",
+            "Valve001",
+            "CryENGINE",
+            "RiotWindowClass"
         };
 
-        public static bool IsCandidateForPreHide(IntPtr hwnd, uint selfPid)
+        private static bool IsIgnoredClass(string cls)
+        {
+            if (string.IsNullOrEmpty(cls)) return false;
+            if (IgnoredClasses.Contains(cls)) return true;
+            return cls.StartsWith("Roblox", StringComparison.OrdinalIgnoreCase) ||
+                   cls.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) ||
+                   cls.StartsWith("Unreal", StringComparison.OrdinalIgnoreCase) ||
+                   cls.StartsWith("GLFW", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsExcludedPid(uint pid, AnimetaConfig cfg)
+        {
+            if (pid == 0 || cfg == null || cfg.ExcludedApps == null || cfg.ExcludedApps.Count == 0)
+                return false;
+            string exePath = Native.GetProcessExePath(pid);
+            if (string.IsNullOrEmpty(exePath)) return false;
+            string exeName = Path.GetFileName(exePath);
+            for (int i = 0; i < cfg.ExcludedApps.Count; i++)
+            {
+                string ex = cfg.ExcludedApps[i];
+                if (string.IsNullOrWhiteSpace(ex)) continue;
+                if (string.Equals(ex, exeName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ex + ".exe", exeName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ex, exePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool IsCandidateForPreHide(IntPtr hwnd, uint selfPid, AnimetaConfig cfg)
         {
             if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return false;
             long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
@@ -572,38 +612,34 @@ namespace WindowsTweaks.Animeta
             if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
             if ((ex & Native.WS_EX_NOACTIVATE) != 0) return false;
 
-            if (selfPid != 0)
-            {
-                uint pid;
-                Native.GetWindowThreadProcessId(hwnd, out pid);
-                if (pid == selfPid) return false;
-            }
+            uint pid = 0;
+            Native.GetWindowThreadProcessId(hwnd, out pid);
+            if (selfPid != 0 && pid == selfPid) return false;
+            if (IsExcludedPid(pid, cfg)) return false;
 
             StringBuilder clsSb = new StringBuilder(64);
             Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
             string cls = clsSb.ToString();
-            if (IgnoredClasses.Contains(cls)) return false;
+            if (IsIgnoredClass(cls)) return false;
 
             return ((style & Native.WS_CAPTION) == Native.WS_CAPTION) || cls == "ApplicationFrameWindow";
         }
 
-        public static bool IsFastOpenCandidate(IntPtr hwnd, IntPtr selfGuiHwnd, uint selfPid)
+        public static bool IsFastOpenCandidate(IntPtr hwnd, IntPtr selfGuiHwnd, uint selfPid, AnimetaConfig cfg)
         {
             if (hwnd == IntPtr.Zero || hwnd == selfGuiHwnd || !Native.IsWindow(hwnd)) return false;
             if (!Native.IsWindowVisible(hwnd)) return false;
             if (hwnd == Native.GetShellWindow()) return false;
 
-            if (selfPid != 0)
-            {
-                uint pid;
-                Native.GetWindowThreadProcessId(hwnd, out pid);
-                if (pid == selfPid) return false;
-            }
+            uint pid = 0;
+            Native.GetWindowThreadProcessId(hwnd, out pid);
+            if (selfPid != 0 && pid == selfPid) return false;
+            if (IsExcludedPid(pid, cfg)) return false;
 
             StringBuilder clsSb = new StringBuilder(64);
             Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
             string cls = clsSb.ToString();
-            if (IgnoredClasses.Contains(cls)) return false;
+            if (IsIgnoredClass(cls)) return false;
 
             long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
             if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
@@ -618,6 +654,18 @@ namespace WindowsTweaks.Animeta
 
             Native.RECT r;
             if (!Native.GetWindowRect(hwnd, out r) || r.Width < 100 || r.Height < 60) return false;
+
+            if (cfg != null && cfg.SkipFullscreen)
+            {
+                IntPtr hMon = Native.MonitorFromRect(ref r, Native.MONITOR_DEFAULTTONEAREST);
+                if (hMon != IntPtr.Zero)
+                {
+                    Native.MONITORINFO mi = new Native.MONITORINFO();
+                    mi.cbSize = (uint)Marshal.SizeOf(typeof(Native.MONITORINFO));
+                    if (Native.GetMonitorInfo(hMon, ref mi) && IsFullscreenWindow(hwnd, r, mi.rcMonitor))
+                        return false;
+                }
+            }
 
             return true;
         }
@@ -638,7 +686,7 @@ namespace WindowsTweaks.Animeta
             StringBuilder clsSb = new StringBuilder(64);
             Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
             string cls = clsSb.ToString();
-            if (IgnoredClasses.Contains(cls)) return false;
+            if (IsIgnoredClass(cls)) return false;
 
             long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
             if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return false;
@@ -2009,7 +2057,7 @@ namespace WindowsTweaks.Animeta
                         }
                         else if (waitRes == 0x00000102 && _activeSessions.Count == 0)
                         {
-                            TempWindowHideGuard.SweepStale(1200);
+                            TempWindowHideGuard.SweepStale(650);
                         }
                     }
 
@@ -2183,7 +2231,7 @@ namespace WindowsTweaks.Animeta
 
         private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && _cfg.Enabled)
+            if (nCode >= 0)
             {
                 int msg = wParam.ToInt32();
                 if (msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN)
@@ -2192,12 +2240,22 @@ namespace WindowsTweaks.Animeta
                     uint vk = kb.vkCode;
                     bool altDown = ((kb.flags & Native.LLKHF_ALTDOWN) != 0) || ((Native.GetAsyncKeyState(Native.VK_MENU) & 0x8000) != 0);
                     bool ctrlDown = ((Native.GetAsyncKeyState(Native.VK_CONTROL) & 0x8000) != 0);
+                    bool shiftDown = ((Native.GetAsyncKeyState(Native.VK_SHIFT) & 0x8000) != 0);
                     bool winDown = ((Native.GetAsyncKeyState(Native.VK_LWIN) & 0x8000) != 0) || ((Native.GetAsyncKeyState(Native.VK_RWIN) & 0x8000) != 0);
 
-                    if ((altDown && vk == Native.VK_F4) ||
+                    if (vk == Native.VK_BACK && ctrlDown && altDown && shiftDown)
+                    {
+                        PanicMode.TriggerAsync(delegate
+                        {
+                            CleanupOnExit();
+                        }, true);
+                        return new IntPtr(1);
+                    }
+
+                    if (_cfg.Enabled && ((altDown && vk == Native.VK_F4) ||
                         (ctrlDown && (vk == 0x57 || vk == 0x51)) ||
                         (winDown && vk == Native.VK_DOWN) ||
-                        vk == Native.VK_ESCAPE)
+                        vk == Native.VK_ESCAPE))
                     {
                         if (_captureThreadId != 0)
                         {
@@ -2216,7 +2274,7 @@ namespace WindowsTweaks.Animeta
 
             if (eventType == Native.EVENT_OBJECT_CREATE)
             {
-                if (_cfg.OpenAnimation != "None" && WindowFilter.IsCandidateForPreHide(hwnd, _selfPid))
+                if (_cfg.OpenAnimation != "None" && WindowFilter.IsCandidateForPreHide(hwnd, _selfPid, _cfg))
                 {
                     // Pre-hide at creation BEFORE ShowWindow runs so Frame 0 never flashes
                     TempWindowHideGuard.TryHide(hwnd);
@@ -2239,10 +2297,14 @@ namespace WindowsTweaks.Animeta
 
                 bool wasMin;
                 lock (_minLock) { wasMin = _minimizedHwnds.Remove(hwnd); }
-                if (eventType == Native.EVENT_OBJECT_SHOW && IsRecentDesktopSwitch()) return;
-                if (IsRecentlyAnimated(hwnd, 280)) return;
-                if (eventType == Native.EVENT_OBJECT_SHOW && !wasMin && GetCachedSnapshot(hwnd) != null) return;
-                if (!WindowFilter.IsFastOpenCandidate(hwnd, _selfGuiHwnd, _selfPid)) return;
+                if ((eventType == Native.EVENT_OBJECT_SHOW && IsRecentDesktopSwitch()) ||
+                    IsRecentlyAnimated(hwnd, 280) ||
+                    (eventType == Native.EVENT_OBJECT_SHOW && !wasMin && GetCachedSnapshot(hwnd) != null) ||
+                    !WindowFilter.IsFastOpenCandidate(hwnd, _selfGuiHwnd, _selfPid, _cfg))
+                {
+                    TempWindowHideGuard.Restore(hwnd);
+                    return;
+                }
 
                 // Synchronously hide real window (<0.1ms) BEFORE any PrintWindow or UIA so it never flashes
                 bool hidReal = TempWindowHideGuard.TryHide(hwnd);
@@ -2429,7 +2491,8 @@ namespace WindowsTweaks.Animeta
                     for (int i = 0; i < attempts; i++)
                     {
                         if (!Native.IsWindow(hwnd) || Native.IsIconic(hwnd)) break;
-                        bool reqPainted = (i < attempts - 1);
+                        // Require painted content on new opens so blank solid-white frames never animate
+                        bool reqPainted = !isRestore || (i < attempts - 1);
                         snap = SnapshotCapturer.Capture(hwnd, meta, reqPainted);
                         if (snap != null) break;
                         Thread.Sleep(12);
@@ -2652,7 +2715,7 @@ namespace WindowsTweaks.Animeta
             {
                 Native.timeEndPeriod(1);
                 _highResTimerActive = false;
-                TempWindowHideGuard.SweepStale(1200);
+                TempWindowHideGuard.SweepStale(650);
                 Native.TrimWorkingSet();
             }
         }

@@ -7,6 +7,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace WindowsTweaks.Shortcuts
 {
@@ -29,6 +30,7 @@ namespace WindowsTweaks.Shortcuts
         public const uint QS_ALLINPUT = 0x04FF;
         public const uint MWMO_INPUTAVAILABLE = 0x0004;
 
+        public const int VK_BACK = 0x08;
         public const int VK_SHIFT = 0x10;
         public const int VK_CONTROL = 0x11;
         public const int VK_MENU = 0x12;
@@ -148,6 +150,9 @@ namespace WindowsTweaks.Shortcuts
         [DllImport("kernel32.dll")]
         public static extern bool AttachConsole(uint dwProcessId);
 
+        [DllImport("kernel32.dll")]
+        public static extern bool Beep(uint dwFreq, uint dwDuration);
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -230,6 +235,29 @@ namespace WindowsTweaks.Shortcuts
 
         [DllImport("user32.dll")]
         public static extern bool LockWorkStation();
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetLayeredWindowAttributes(IntPtr hWnd, out uint pcrKey, out byte pbAlpha, out uint pdwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint crKey, byte bAlpha, uint dwFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
         public static void TrimWorkingSet()
         {
@@ -590,6 +618,163 @@ namespace WindowsTweaks.Shortcuts
         private static bool _maskSentThisChord;
         private static readonly bool[] _suppressedKeys = new bool[256];
         private static readonly CompiledRule[] _activeOneToOneUp = new CompiledRule[256];
+        private static int _panicTriggered;
+
+        private static void TriggerPanicMode()
+        {
+            if (Interlocked.CompareExchange(ref _panicTriggered, 1, 0) != 0) return;
+            Thread t = new Thread(delegate()
+            {
+                bool createdNew = false;
+                Mutex gate = null;
+                try
+                {
+                    gate = new Mutex(true, "Local\\KarioWindowsTweaksPanic", out createdNew);
+                    if (!createdNew) return;
+
+                    string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                    string animetaExe = Path.Combine(baseDir, "animeta.exe");
+                    if (File.Exists(animetaExe))
+                    {
+                        try
+                        {
+                            ProcessStartInfo psi = new ProcessStartInfo
+                            {
+                                FileName = animetaExe,
+                                Arguments = "--restore-system",
+                                WindowStyle = ProcessWindowStyle.Hidden,
+                                UseShellExecute = false,
+                                CreateNoWindow = true
+                            };
+                            using (Process p = Process.Start(psi))
+                            {
+                                if (p != null) p.WaitForExit(3000);
+                            }
+                        }
+                        catch { }
+                    }
+
+                    try
+                    {
+                        int zero = 0;
+                        Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+                        {
+                            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return true;
+                            Native.DwmSetWindowAttribute(hwnd, 3, ref zero, sizeof(int));
+                            int cloaked = 0;
+                            if (Native.DwmGetWindowAttribute(hwnd, 14, out cloaked, sizeof(int)) == 0 && (cloaked & 1) != 0)
+                                Native.DwmSetWindowAttribute(hwnd, 13, ref zero, sizeof(int));
+                            long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+                            if ((ex & 0x00080000L) != 0 && Native.IsWindowVisible(hwnd))
+                            {
+                                uint key; byte alpha; uint flags;
+                                if (Native.GetLayeredWindowAttributes(hwnd, out key, out alpha, out flags) && (flags & 2) != 0 && alpha == 0)
+                                    Native.SetLayeredWindowAttributes(hwnd, 0, 255, 2);
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                        Native.SystemParametersInfo(0x1025, 0, new IntPtr(1), 3);
+                        try
+                        {
+                            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Desktop\WindowMetrics"))
+                            {
+                                if (k != null) k.SetValue("MinAnimate", "1", RegistryValueKind.String);
+                            }
+                        }
+                        catch { }
+                    }
+                    catch { }
+
+                    string launcherExe = Path.Combine(baseDir, "launcher.exe");
+                    if (File.Exists(launcherExe))
+                    {
+                        try
+                        {
+                            string sysApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SystemApps");
+                            bool needRestore = false;
+                            if (Directory.Exists(sysApps))
+                            {
+                                string[] dirs = Directory.GetDirectories(sysApps);
+                                for (int i = 0; i < dirs.Length && !needRestore; i++)
+                                {
+                                    if (File.Exists(Path.Combine(dirs[i], "SearchHost.exe.bak")) ||
+                                        File.Exists(Path.Combine(dirs[i], "StartMenuExperienceHost.exe.bak")))
+                                        needRestore = true;
+                                }
+                            }
+                            if (!needRestore)
+                            {
+                                string[] hostNames = new string[] { "SearchHost.exe", "StartMenuExperienceHost.exe" };
+                                for (int i = 0; i < hostNames.Length && !needRestore; i++)
+                                {
+                                    try
+                                    {
+                                        using (RegistryKey rk = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\" + hostNames[i] + @"\WindowsTweaksDisabled", false))
+                                        {
+                                            if (rk != null) needRestore = true;
+                                        }
+                                    }
+                                    catch { }
+                                }
+                            }
+                            if (needRestore)
+                            {
+                                ProcessStartInfo lpsi = new ProcessStartInfo
+                                {
+                                    FileName = launcherExe,
+                                    Arguments = "--enable-native-hosts",
+                                    WindowStyle = ProcessWindowStyle.Hidden,
+                                    UseShellExecute = true,
+                                    Verb = "runas"
+                                };
+                                using (Process lp = Process.Start(lpsi)) { if (lp != null) lp.WaitForExit(5000); }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    string[] stops = new string[]
+                    {
+                        "Local\\KarioAnimetaStop",
+                        "Local\\KarioWorkspaceStop",
+                        "Local\\WindowsTweaksShortcutsStop",
+                        "Local\\WindowsTweaksLauncherStop"
+                    };
+                    for (int i = 0; i < stops.Length; i++)
+                    {
+                        try { using (EventWaitHandle ev = EventWaitHandle.OpenExisting(stops[i])) ev.Set(); } catch { }
+                    }
+                    Thread.Sleep(250);
+
+                    int selfPid = Process.GetCurrentProcess().Id;
+                    string[] names = new string[] { "animeta", "workspace", "shortcuts", "shortcuts-ui", "launcher" };
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        Process[] ps = new Process[0];
+                        try { ps = Process.GetProcessesByName(names[i]); } catch { }
+                        for (int j = 0; j < ps.Length; j++)
+                        {
+                            try { if (ps[j].Id != selfPid) ps[j].Kill(); } catch { }
+                        }
+                    }
+
+                    try { Native.Beep(880, 70); Native.Beep(587, 110); } catch { }
+                }
+                catch { }
+                finally
+                {
+                    if (gate != null)
+                    {
+                        if (createdNew) { try { gate.ReleaseMutex(); } catch { } }
+                        gate.Dispose();
+                    }
+                    Environment.Exit(0);
+                }
+            });
+            t.IsBackground = false;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+        }
 
         private static EventWaitHandle CreateUserEvent(string name)
         {
@@ -829,6 +1014,12 @@ namespace WindowsTweaks.Shortcuts
                     bool ctrl = _lCtrlDown || _rCtrlDown || ((Native.GetAsyncKeyState(Native.VK_CONTROL) & 0x8000) != 0);
                     bool alt = _lAltDown || _rAltDown || ((kb.flags & Native.LLKHF_ALTDOWN) != 0);
                     bool shift = _lShiftDown || _rShiftDown || ((Native.GetAsyncKeyState(Native.VK_SHIFT) & 0x8000) != 0);
+
+                    if (vk == Native.VK_BACK && !win && ctrl && alt && shift)
+                    {
+                        TriggerPanicMode();
+                        return new IntPtr(1);
+                    }
 
                     int modMask = (win ? 1 : 0) | (ctrl ? 2 : 0) | (alt ? 4 : 0) | (shift ? 8 : 0);
                     int keyMask = (modMask << 16) | (int)(vk & 0xFFFF);

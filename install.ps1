@@ -319,6 +319,11 @@ function Invoke-WindowsTweaksInstall {
         $wtCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\update.ps1`" %*`r`n"
         Set-Content -LiteralPath (Join-Path $binDir 'windows-tweaks.cmd') -Value $wtCmd -Encoding Ascii
     } catch { }
+    try {
+        Install-PayloadFile -RelPath 'uninstall.ps1' -Destination (Join-Path $scriptsDir 'uninstall.ps1')
+        $wuCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\uninstall.ps1`" %*`r`n"
+        Set-Content -LiteralPath (Join-Path $binDir 'windows-tweaks-uninstall.cmd') -Value $wuCmd -Encoding Ascii
+    } catch { }
 
     Write-Host ""
     Write-Host "windows-tweaks installed successfully!" -ForegroundColor Green

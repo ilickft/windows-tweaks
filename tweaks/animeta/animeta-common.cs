@@ -37,6 +37,8 @@ namespace WindowsTweaks.Animeta
         public const uint QS_ALLINPUT = 0x04FF;
         public const uint MWMO_INPUTAVAILABLE = 0x0004;
 
+        public const int VK_BACK = 0x08;
+        public const int VK_SHIFT = 0x10;
         public const int VK_CONTROL = 0x11;
         public const int VK_MENU = 0x12;
         public const int VK_ESCAPE = 0x1B;
@@ -336,6 +338,9 @@ namespace WindowsTweaks.Animeta
 
         [DllImport("kernel32.dll")]
         public static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool Beep(uint dwFreq, uint dwDuration);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool AttachConsole(uint dwProcessId);
@@ -791,7 +796,14 @@ namespace WindowsTweaks.Animeta
         {
             "launcher.exe",
             "ScreenClippingHost.exe",
-            "SnippingTool.exe"
+            "SnippingTool.exe",
+            "RobloxPlayerBeta.exe",
+            "RobloxPlayerLauncher.exe",
+            "RobloxStudioBeta.exe",
+            "Bloxstrap.exe",
+            "Fishstrap.exe",
+            "obs64.exe",
+            "Moonlight.exe"
         };
 
         public static string DefaultConfigPath()
@@ -1391,6 +1403,13 @@ namespace WindowsTweaks.Animeta
             TransitionGuard.RestoreAllWindows();
         }
 
+        public static void ForceDefaultWindows()
+        {
+            RestoreAll();
+            ApplyMinAnimate(true);
+            ApplyDropShadow(true);
+        }
+
         private delegate bool TryGetBoolFn(out bool val);
 
         private static void SyncToggle(
@@ -1507,6 +1526,237 @@ namespace WindowsTweaks.Animeta
                 }
             }
             catch { }
+        }
+    }
+
+    internal static class PanicMode
+    {
+        private const string PanicMutexName = "Local\\KarioWindowsTweaksPanic";
+        private static int _triggered;
+
+        private static readonly string[] StopEventNames = new string[]
+        {
+            "Local\\KarioAnimetaStop",
+            "Local\\KarioWorkspaceStop",
+            "Local\\WindowsTweaksShortcutsStop",
+            "Local\\WindowsTweaksLauncherStop"
+        };
+
+        private static readonly string[] TweakProcessNames = new string[]
+        {
+            "animeta",
+            "workspace",
+            "shortcuts",
+            "shortcuts-ui",
+            "launcher"
+        };
+
+        public static void TriggerAsync(Action localCleanup, bool exitProcessWhenDone)
+        {
+            if (Interlocked.CompareExchange(ref _triggered, 1, 0) != 0) return;
+            Thread t = new Thread(delegate()
+            {
+                Execute(localCleanup, exitProcessWhenDone);
+            });
+            t.IsBackground = false;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+        }
+
+        public static void Execute(Action localCleanup, bool exitProcessWhenDone)
+        {
+            bool createdNew = false;
+            Mutex gate = null;
+            try
+            {
+                gate = new Mutex(true, PanicMutexName, out createdNew);
+                if (!createdNew) return;
+
+                try { if (localCleanup != null) localCleanup(); } catch { }
+
+                UncloakAndUnhideStuckWindows();
+                SystemEffectsGuard.ForceDefaultWindows();
+                RestoreNativeStartHostsIfDisabled();
+                StopAllTweakProcesses();
+
+                try
+                {
+                    Native.Beep(880, 70);
+                    Native.Beep(587, 110);
+                }
+                catch { }
+            }
+            catch { }
+            finally
+            {
+                if (gate != null)
+                {
+                    if (createdNew) { try { gate.ReleaseMutex(); } catch { } }
+                    gate.Dispose();
+                }
+                if (exitProcessWhenDone)
+                {
+                    Environment.Exit(0);
+                }
+            }
+        }
+
+        private static void UncloakAndUnhideStuckWindows()
+        {
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+                {
+                    if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return true;
+                    StringBuilder sb = new StringBuilder(64);
+                    Native.GetClassName(hwnd, sb, sb.Capacity);
+                    string cls = sb.ToString();
+                    if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
+                        cls == "Progman" || cls == "WorkerW" || cls == "AnimetaOverlayWnd")
+                    {
+                        return true;
+                    }
+
+                    int cloaked = 0;
+                    if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && (cloaked & 1) != 0)
+                    {
+                        ShellCloaker.Uncloak(hwnd);
+                    }
+
+                    long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+                    if ((ex & Native.WS_EX_LAYERED) != 0 && Native.IsWindowVisible(hwnd))
+                    {
+                        uint key;
+                        byte alpha;
+                        uint flags;
+                        if (Native.GetLayeredWindowAttributes(hwnd, out key, out alpha, out flags) &&
+                            (flags & Native.LWA_ALPHA) != 0 && alpha == 0)
+                        {
+                            Native.SetLayeredWindowAttributes(hwnd, 0, 255, Native.LWA_ALPHA);
+                            Native.RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero,
+                                Native.RDW_INVALIDATE | Native.RDW_ERASE | Native.RDW_ALLCHILDREN | Native.RDW_FRAME);
+                        }
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+        }
+
+        private static void RestoreNativeStartHostsIfDisabled()
+        {
+            try
+            {
+                string sysApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SystemApps");
+                bool disabled = false;
+                if (Directory.Exists(sysApps))
+                {
+                    string[] dirs = Directory.GetDirectories(sysApps);
+                    for (int i = 0; i < dirs.Length && !disabled; i++)
+                    {
+                        if (File.Exists(Path.Combine(dirs[i], "SearchHost.exe.bak")) ||
+                            File.Exists(Path.Combine(dirs[i], "StartMenuExperienceHost.exe.bak")))
+                        {
+                            disabled = true;
+                        }
+                    }
+                }
+                if (!disabled)
+                {
+                    string[] hostNames = new string[] { "SearchHost.exe", "StartMenuExperienceHost.exe" };
+                    for (int i = 0; i < hostNames.Length && !disabled; i++)
+                    {
+                        try
+                        {
+                            using (RegistryKey rk = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\" + hostNames[i] + @"\WindowsTweaksDisabled", false))
+                            {
+                                if (rk != null) disabled = true;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                if (!disabled) return;
+
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string launcherExe = Path.Combine(baseDir, "launcher.exe");
+                if (!File.Exists(launcherExe)) return;
+
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = launcherExe,
+                    Arguments = "--enable-native-hosts",
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    UseShellExecute = true
+                };
+                if (!AdminHelper.IsAdministrator()) psi.Verb = "runas";
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit(6000);
+                }
+            }
+            catch { }
+        }
+
+        private static void StopAllTweakProcesses()
+        {
+            for (int i = 0; i < StopEventNames.Length; i++)
+            {
+                try
+                {
+                    using (EventWaitHandle ev = EventWaitHandle.OpenExisting(StopEventNames[i]))
+                    {
+                        ev.Set();
+                    }
+                }
+                catch { }
+            }
+
+            Thread.Sleep(250);
+
+            int selfPid = Process.GetCurrentProcess().Id;
+            List<int> elevatedPids = new List<int>();
+            for (int i = 0; i < TweakProcessNames.Length; i++)
+            {
+                Process[] procs = new Process[0];
+                try { procs = Process.GetProcessesByName(TweakProcessNames[i]); } catch { }
+                for (int j = 0; j < procs.Length; j++)
+                {
+                    Process p = procs[j];
+                    try
+                    {
+                        if (p.Id == selfPid) continue;
+                        p.Kill();
+                        p.WaitForExit(500);
+                    }
+                    catch
+                    {
+                        try { if (p.Id != selfPid) elevatedPids.Add(p.Id); } catch { }
+                    }
+                }
+            }
+
+            if (elevatedPids.Count > 0)
+            {
+                try
+                {
+                    StringBuilder sb = new StringBuilder("/F");
+                    for (int i = 0; i < elevatedPids.Count; i++) sb.Append(" /PID ").Append(elevatedPids[i]);
+                    ProcessStartInfo psi = new ProcessStartInfo
+                    {
+                        FileName = "taskkill.exe",
+                        Arguments = sb.ToString(),
+                        WindowStyle = ProcessWindowStyle.Hidden,
+                        UseShellExecute = true,
+                        Verb = "runas"
+                    };
+                    using (Process kp = Process.Start(psi))
+                    {
+                        if (kp != null) kp.WaitForExit(4000);
+                    }
+                }
+                catch { }
+            }
         }
     }
 
