@@ -19,6 +19,7 @@ namespace WorkspaceManager
         public const int WM_SYSKEYDOWN = 0x0104;
         public const int WM_SYSKEYUP = 0x0105;
         public const int WM_MOUSEWHEEL = 0x020A;
+        public const int WM_MOUSEMOVE = 0x0200;
         public const int WM_QUIT = 0x0012;
         public const int WM_APP = 0x8000;
 
@@ -26,11 +27,25 @@ namespace WorkspaceManager
         public const int WM_APP_HOOK_MOUSE = WM_APP + 2;
         public const int WM_APP_UNHOOK_MOUSE = WM_APP + 3;
 
+        public const int SM_SWAPBUTTON = 23;
+        public const uint GUI_INMOVESIZE = 0x00000002;
+        public const uint GA_ROOT = 2;
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOZORDER = 0x0004;
+        public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint CURSOR_SHOWING = 0x00000001;
+        public const int IDC_SIZENWSE = 32642;
+        public const int IDC_SIZENESW = 32643;
+        public const int IDC_SIZEWE = 32644;
+        public const int IDC_SIZENS = 32645;
+
         public const uint PM_REMOVE = 0x0001;
         public const uint INFINITE = 0xFFFFFFFF;
         public const uint QS_ALLINPUT = 0x04FF;
         public const uint MWMO_INPUTAVAILABLE = 0x0004;
 
+        public const int VK_LBUTTON = 0x01;
+        public const int VK_RBUTTON = 0x02;
         public const int VK_SHIFT = 0x10;
         public const int VK_CONTROL = 0x11;
         public const int VK_MENU = 0x12;
@@ -115,6 +130,29 @@ namespace WorkspaceManager
             public uint flags;
             public uint time;
             public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct GUITHREADINFO
+        {
+            public int cbSize;
+            public uint flags;
+            public IntPtr hwndActive;
+            public IntPtr hwndFocus;
+            public IntPtr hwndCapture;
+            public IntPtr hwndMenuOwner;
+            public IntPtr hwndMoveSize;
+            public IntPtr hwndCaret;
+            public RECT rcCaret;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct CURSORINFO
+        {
+            public int cbSize;
+            public uint flags;
+            public IntPtr hCursor;
+            public POINT ptScreenPos;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -270,6 +308,27 @@ namespace WorkspaceManager
 
         [DllImport("user32.dll")]
         public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorInfo(out CURSORINFO pci);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
@@ -474,6 +533,7 @@ namespace WorkspaceManager
         public string PruneEmpty = "auto"; // auto | true | false
         public bool FocusRestore = true;
         public bool NameWorkspaces = false;
+        public bool DragFollow = true;
         public int MaxWorkspaces = 9;
 
         public static string DefaultConfigPath()
@@ -524,6 +584,7 @@ namespace WorkspaceManager
                             break;
                         case "focus_restore": cfg.FocusRestore = ParseBool(v, cfg.FocusRestore); break;
                         case "name_workspaces": cfg.NameWorkspaces = ParseBool(v, cfg.NameWorkspaces); break;
+                        case "drag_follow": cfg.DragFollow = ParseBool(v, cfg.DragFollow); break;
                         case "max_workspaces":
                             int m;
                             if (int.TryParse(v, out m) && m >= 1 && m <= 9) cfg.MaxWorkspaces = m;
@@ -558,6 +619,19 @@ namespace WorkspaceManager
         private readonly HashSet<Guid> _autoCreatedIds = new HashSet<Guid>();
         private readonly Dictionary<Guid, IntPtr> _lastFocusedByDesktop = new Dictionary<Guid, IntPtr>();
         private Guid _previousDesktopId = Guid.Empty;
+
+        private IntPtr _activeDragHwnd = IntPtr.Zero;
+        private int _activeDragBtnVk;
+        private int _activeDragOffsetX;
+        private int _activeDragOffsetY;
+        private int _activeDragLastX;
+        private int _activeDragLastY;
+        private bool _activeDragManual;
+
+        public bool IsActiveDragRunning
+        {
+            get { return _activeDragHwnd != IntPtr.Zero; }
+        }
 
         public VirtualDesktopController()
         {
@@ -1012,6 +1086,182 @@ namespace WorkspaceManager
             }
         }
 
+        private bool ResolveMovableView(IntPtr hwnd, out IntPtr resolvedHwnd, out IApplicationView view)
+        {
+            resolvedHwnd = hwnd;
+            view = null;
+            if (_appViewCollection == null || hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return false;
+
+            int hr = _appViewCollection.GetViewForHwnd(hwnd, out view);
+            if (hr != 0 || view == null)
+            {
+                IntPtr root = Native.GetAncestor(hwnd, Native.GA_ROOT);
+                if (root != IntPtr.Zero && root != hwnd)
+                {
+                    hr = _appViewCollection.GetViewForHwnd(root, out view);
+                    if (hr == 0 && view != null) resolvedHwnd = root;
+                }
+            }
+            if (hr != 0 || view == null)
+            {
+                IntPtr owner = Native.GetWindow(hwnd, Native.GW_OWNER);
+                if (owner != IntPtr.Zero)
+                {
+                    hr = _appViewCollection.GetViewForHwnd(owner, out view);
+                    if (hr == 0 && view != null) resolvedHwnd = owner;
+                }
+            }
+            if (hr != 0 || view == null) return false;
+            try
+            {
+                return CanViewMoveInternal(view);
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public static int GetPrimaryMouseButtonVk()
+        {
+            return Native.GetSystemMetrics(Native.SM_SWAPBUTTON) != 0 ? Native.VK_RBUTTON : Native.VK_LBUTTON;
+        }
+
+        public static bool IsMouseButtonDown(int vk)
+        {
+            return (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
+
+        private static bool IsResizeCursor()
+        {
+            Native.CURSORINFO ci = new Native.CURSORINFO();
+            ci.cbSize = Marshal.SizeOf(typeof(Native.CURSORINFO));
+            if (!Native.GetCursorInfo(out ci) || (ci.flags & Native.CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero)
+                return false;
+
+            return ci.hCursor == Native.LoadCursor(IntPtr.Zero, new IntPtr(Native.IDC_SIZENWSE)) ||
+                   ci.hCursor == Native.LoadCursor(IntPtr.Zero, new IntPtr(Native.IDC_SIZENESW)) ||
+                   ci.hCursor == Native.LoadCursor(IntPtr.Zero, new IntPtr(Native.IDC_SIZEWE)) ||
+                   ci.hCursor == Native.LoadCursor(IntPtr.Zero, new IntPtr(Native.IDC_SIZENS));
+        }
+
+        private static bool IsWindowInNativeMove(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return false;
+
+            Native.GUITHREADINFO gti = new Native.GUITHREADINFO();
+            gti.cbSize = Marshal.SizeOf(typeof(Native.GUITHREADINFO));
+            if (Native.GetGUIThreadInfo(0, ref gti) && (gti.flags & Native.GUI_INMOVESIZE) != 0 && gti.hwndMoveSize != IntPtr.Zero)
+            {
+                if (gti.hwndMoveSize == hwnd || Native.GetAncestor(gti.hwndMoveSize, Native.GA_ROOT) == hwnd)
+                    return true;
+            }
+
+            uint pid;
+            uint tid = Native.GetWindowThreadProcessId(hwnd, out pid);
+            if (tid != 0)
+            {
+                Native.GUITHREADINFO tgti = new Native.GUITHREADINFO();
+                tgti.cbSize = Marshal.SizeOf(typeof(Native.GUITHREADINFO));
+                if (Native.GetGUIThreadInfo(tid, ref tgti) && (tgti.flags & Native.GUI_INMOVESIZE) != 0 && tgti.hwndMoveSize != IntPtr.Zero)
+                {
+                    if (tgti.hwndMoveSize == hwnd || Native.GetAncestor(tgti.hwndMoveSize, Native.GA_ROOT) == hwnd)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private IntPtr DetectDraggedWindow(IntPtr customDragHint, out int btnVk, out Native.RECT winRect, out Native.POINT cursorPt)
+        {
+            winRect = new Native.RECT();
+            cursorPt = new Native.POINT();
+            btnVk = GetPrimaryMouseButtonVk();
+            if (!IsMouseButtonDown(btnVk))
+            {
+                _activeDragHwnd = IntPtr.Zero;
+                _activeDragManual = false;
+                return IntPtr.Zero;
+            }
+
+            if (_activeDragHwnd != IntPtr.Zero && Native.IsWindow(_activeDragHwnd) && !IsShellOrIgnoredWindow(_activeDragHwnd))
+            {
+                if (Native.GetWindowRect(_activeDragHwnd, out winRect) && Native.GetCursorPos(out cursorPt))
+                    return _activeDragHwnd;
+            }
+
+            Native.GUITHREADINFO gti = new Native.GUITHREADINFO();
+            gti.cbSize = Marshal.SizeOf(typeof(Native.GUITHREADINFO));
+            IntPtr moveHwnd = IntPtr.Zero;
+            if (Native.GetGUIThreadInfo(0, ref gti) && (gti.flags & Native.GUI_INMOVESIZE) != 0 && gti.hwndMoveSize != IntPtr.Zero)
+            {
+                moveHwnd = gti.hwndMoveSize;
+            }
+            else
+            {
+                IntPtr fg = Native.GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                {
+                    uint pid;
+                    uint tid = Native.GetWindowThreadProcessId(fg, out pid);
+                    if (tid != 0 && Native.GetGUIThreadInfo(tid, ref gti) && (gti.flags & Native.GUI_INMOVESIZE) != 0 && gti.hwndMoveSize != IntPtr.Zero)
+                    {
+                        moveHwnd = gti.hwndMoveSize;
+                    }
+                }
+            }
+
+            if (moveHwnd != IntPtr.Zero && !IsResizeCursor())
+            {
+                IntPtr root = Native.GetAncestor(moveHwnd, Native.GA_ROOT);
+                IntPtr cand = (root != IntPtr.Zero) ? root : moveHwnd;
+                if (!IsShellOrIgnoredWindow(cand) && Native.GetWindowRect(cand, out winRect) && Native.GetCursorPos(out cursorPt))
+                    return cand;
+            }
+
+            if (customDragHint != IntPtr.Zero && Native.IsWindow(customDragHint) && !IsShellOrIgnoredWindow(customDragHint))
+            {
+                if (Native.GetWindowRect(customDragHint, out winRect) && Native.GetCursorPos(out cursorPt))
+                    return customDragHint;
+            }
+
+            return IntPtr.Zero;
+        }
+
+        public void TickActiveDrag()
+        {
+            if (_activeDragHwnd == IntPtr.Zero) return;
+            if (!Native.IsWindow(_activeDragHwnd) || !IsMouseButtonDown(_activeDragBtnVk))
+            {
+                _activeDragHwnd = IntPtr.Zero;
+                _activeDragManual = false;
+                return;
+            }
+
+            if (_activeDragManual)
+            {
+                if (IsWindowInNativeMove(_activeDragHwnd))
+                {
+                    _activeDragManual = false;
+                    return;
+                }
+                Native.POINT pt;
+                if (Native.GetCursorPos(out pt) && (pt.x != _activeDragLastX || pt.y != _activeDragLastY))
+                {
+                    _activeDragLastX = pt.x;
+                    _activeDragLastY = pt.y;
+                    Native.SetWindowPos(
+                        _activeDragHwnd,
+                        IntPtr.Zero,
+                        pt.x - _activeDragOffsetX,
+                        pt.y - _activeDragOffsetY,
+                        0,
+                        0,
+                        Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                }
+            }
+        }
+
         private void CompleteSwitch(List<IVirtualDesktop24H2> list, Guid curId, IVirtualDesktop24H2 target, Guid targetId, IntPtr preferredHwnd, WorkspaceConfig cfg)
         {
             if (preferredHwnd == IntPtr.Zero)
@@ -1037,12 +1287,120 @@ namespace WorkspaceManager
             PruneTrailingEmpty(list, targetId, cfg);
         }
 
-        public void SwitchToWorkspace(int number1Based, WorkspaceConfig cfg)
+        private void SwitchAndCarryDraggedWindow(List<IVirtualDesktop24H2> list, Guid curId, IVirtualDesktop24H2 target, Guid targetId, IntPtr dragHwnd, int btnVk, Native.RECT startRect, Native.POINT startCursor, WorkspaceConfig cfg)
+        {
+            IntPtr resolvedHwnd;
+            IApplicationView view;
+            if (!ResolveMovableView(dragHwnd, out resolvedHwnd, out view))
+            {
+                CompleteSwitch(list, curId, target, targetId, IntPtr.Zero, cfg);
+                return;
+            }
+            if (targetId == curId) return;
+
+            int offsetX;
+            int offsetY;
+            if (_activeDragHwnd == resolvedHwnd)
+            {
+                offsetX = _activeDragOffsetX;
+                offsetY = _activeDragOffsetY;
+            }
+            else
+            {
+                Native.RECT r = startRect;
+                if (resolvedHwnd != dragHwnd) Native.GetWindowRect(resolvedHwnd, out r);
+                offsetX = startCursor.x - r.Left;
+                offsetY = startCursor.y - r.Top;
+            }
+
+            MoveViewToDesktopInternal(view, target);
+            _lastFocusedByDesktop[targetId] = resolvedHwnd;
+            _previousDesktopId = curId;
+
+            SwitchDesktopInternal(target, cfg.Animate);
+
+            int waitMs = cfg.Animate ? 240 : 15;
+            int elapsed = 0;
+            bool manual = false;
+            Native.POINT lastPt = startCursor;
+            while (elapsed < waitMs)
+            {
+                int slice = Math.Min(12, waitMs - elapsed);
+                Thread.Sleep(slice);
+                elapsed += slice;
+
+                if (!IsMouseButtonDown(btnVk)) break;
+                if (!manual && !IsWindowInNativeMove(resolvedHwnd))
+                {
+                    manual = true;
+                }
+                if (manual)
+                {
+                    Native.POINT curPt;
+                    if (Native.GetCursorPos(out curPt) && (curPt.x != lastPt.x || curPt.y != lastPt.y))
+                    {
+                        lastPt = curPt;
+                        Native.SetWindowPos(
+                            resolvedHwnd,
+                            IntPtr.Zero,
+                            curPt.x - offsetX,
+                            curPt.y - offsetY,
+                            0,
+                            0,
+                            Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                    }
+                }
+            }
+
+            if (IsMouseButtonDown(btnVk))
+            {
+                Native.POINT curPt;
+                Native.GetCursorPos(out curPt);
+                _activeDragHwnd = resolvedHwnd;
+                _activeDragBtnVk = btnVk;
+                _activeDragOffsetX = offsetX;
+                _activeDragOffsetY = offsetY;
+                _activeDragLastX = curPt.x;
+                _activeDragLastY = curPt.y;
+                _activeDragManual = !IsWindowInNativeMove(resolvedHwnd);
+                if (_activeDragManual)
+                {
+                    Native.SetWindowPos(
+                        resolvedHwnd,
+                        IntPtr.Zero,
+                        curPt.x - offsetX,
+                        curPt.y - offsetY,
+                        0,
+                        0,
+                        Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                }
+            }
+            else
+            {
+                _activeDragHwnd = IntPtr.Zero;
+                _activeDragManual = false;
+            }
+
+            if (cfg.FocusRestore && Native.GetForegroundWindow() != resolvedHwnd)
+            {
+                ForceForeground(resolvedHwnd);
+            }
+            PruneTrailingEmpty(list, targetId, cfg);
+        }
+
+        public void SwitchToWorkspace(int number1Based, WorkspaceConfig cfg, IntPtr customDragHint = default(IntPtr))
         {
             if (number1Based < 1 || number1Based > cfg.MaxWorkspaces) return;
 
             ExecuteWithRetry(delegate
             {
+                int dragBtnVk = 0;
+                Native.RECT dragRect = new Native.RECT();
+                Native.POINT dragCursor = new Native.POINT();
+                IntPtr dragHwnd = cfg.DragFollow
+                    ? DetectDraggedWindow(customDragHint, out dragBtnVk, out dragRect, out dragCursor)
+                    : IntPtr.Zero;
+
                 IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
                 Guid curId = cur.GetId();
                 List<IVirtualDesktop24H2> list = EnsureDesktopCount(number1Based, cfg.NameWorkspaces, cfg.Animate);
@@ -1052,6 +1410,12 @@ namespace WorkspaceManager
 
                 IVirtualDesktop24H2 target = list[targetIdx];
                 Guid targetId = target.GetId();
+
+                if (dragHwnd != IntPtr.Zero)
+                {
+                    SwitchAndCarryDraggedWindow(list, curId, target, targetId, dragHwnd, dragBtnVk, dragRect, dragCursor, cfg);
+                    return;
+                }
 
                 if (targetId == curId)
                 {
@@ -1096,10 +1460,17 @@ namespace WorkspaceManager
             });
         }
 
-        public void StepWorkspace(int delta, WorkspaceConfig cfg)
+        public void StepWorkspace(int delta, WorkspaceConfig cfg, IntPtr customDragHint = default(IntPtr))
         {
             ExecuteWithRetry(delegate
             {
+                int dragBtnVk = 0;
+                Native.RECT dragRect = new Native.RECT();
+                Native.POINT dragCursor = new Native.POINT();
+                IntPtr dragHwnd = cfg.DragFollow
+                    ? DetectDraggedWindow(customDragHint, out dragBtnVk, out dragRect, out dragCursor)
+                    : IntPtr.Zero;
+
                 IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
                 Guid curId = cur.GetId();
                 List<IVirtualDesktop24H2> list = GetDesktopList();
@@ -1125,6 +1496,12 @@ namespace WorkspaceManager
                 IVirtualDesktop24H2 target = list[nextIdx];
                 Guid targetId = target.GetId();
 
+                if (dragHwnd != IntPtr.Zero)
+                {
+                    SwitchAndCarryDraggedWindow(list, curId, target, targetId, dragHwnd, dragBtnVk, dragRect, dragCursor, cfg);
+                    return;
+                }
+
                 CompleteSwitch(list, curId, target, targetId, IntPtr.Zero, cfg);
             });
         }
@@ -1133,32 +1510,14 @@ namespace WorkspaceManager
         {
             if (number1Based < 1 || number1Based > cfg.MaxWorkspaces) return;
 
-            IntPtr hwnd = Native.GetForegroundWindow();
-            if (hwnd == IntPtr.Zero || IsShellOrIgnoredWindow(hwnd)) return;
+            IntPtr rawHwnd = Native.GetForegroundWindow();
+            if (rawHwnd == IntPtr.Zero || IsShellOrIgnoredWindow(rawHwnd)) return;
 
             ExecuteWithRetry(delegate
             {
-                if (_appViewCollection == null) return;
-
+                IntPtr hwnd;
                 IApplicationView view;
-                int hr = _appViewCollection.GetViewForHwnd(hwnd, out view);
-                if (hr != 0 || view == null)
-                {
-                    // Try root owner if foreground was a child/owned popup
-                    IntPtr owner = Native.GetWindow(hwnd, Native.GW_OWNER);
-                    if (owner != IntPtr.Zero)
-                    {
-                        hr = _appViewCollection.GetViewForHwnd(owner, out view);
-                        if (hr == 0 && view != null) hwnd = owner;
-                    }
-                }
-                if (hr != 0 || view == null) return;
-
-                try
-                {
-                    if (!CanViewMoveInternal(view)) return;
-                }
-                catch { }
+                if (!ResolveMovableView(rawHwnd, out hwnd, out view)) return;
 
                 IVirtualDesktop24H2 cur = GetCurrentDesktopInternal();
                 Guid curId = cur.GetId();
@@ -1246,6 +1605,11 @@ namespace WorkspaceManager
         private static Native.HookProc _kbdProcDelegate;
         private static Native.HookProc _mouseProcDelegate;
 
+        private static IntPtr _dragProbeHwnd = IntPtr.Zero;
+        private static Native.RECT _dragProbeRect;
+        private static Native.POINT _dragProbeCursor;
+        private static IntPtr _customDragHwnd = IntPtr.Zero;
+
         private static EventWaitHandle CreateUserEvent(string name)
         {
             try
@@ -1300,7 +1664,7 @@ namespace WorkspaceManager
                         {
                             if (hmsg.message == Native.WM_APP_HOOK_MOUSE)
                             {
-                                if (_mouseHook == IntPtr.Zero && _cfg.WheelScroll)
+                                if (_mouseHook == IntPtr.Zero && (_cfg.WheelScroll || _cfg.DragFollow))
                                 {
                                     _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProcDelegate, hMod, 0);
                                 }
@@ -1376,10 +1740,11 @@ namespace WorkspaceManager
 
                         if (!running) break;
 
+                        uint waitTimeout = _controller.IsActiveDragRunning ? 8u : Native.INFINITE;
                         uint waitRes = Native.MsgWaitForMultipleObjectsEx(
                             (uint)waitHandles.Length,
                             waitHandles,
-                            Native.INFINITE,
+                            waitTimeout,
                             Native.QS_ALLINPUT,
                             Native.MWMO_INPUTAVAILABLE);
 
@@ -1391,6 +1756,10 @@ namespace WorkspaceManager
                         {
                             _cfg = WorkspaceConfig.Load(_cfgPath);
                             Native.TrimWorkingSet();
+                        }
+                        else if (waitRes == 0x00000102)
+                        {
+                            _controller.TickActiveDrag();
                         }
                     }
 
@@ -1462,7 +1831,8 @@ namespace WorkspaceManager
                 switch (action)
                 {
                     case ACT_SWITCH:
-                        _controller.SwitchToWorkspace(arg, _cfg);
+                        _controller.SwitchToWorkspace(arg, _cfg, _customDragHwnd);
+                        _customDragHwnd = IntPtr.Zero;
                         break;
                     case ACT_MOVE_FOLLOW:
                         _controller.MoveActiveWindowToWorkspace(arg, true, _cfg);
@@ -1471,7 +1841,8 @@ namespace WorkspaceManager
                         _controller.MoveActiveWindowToWorkspace(arg, false, _cfg);
                         break;
                     case ACT_STEP:
-                        _controller.StepWorkspace(arg, _cfg);
+                        _controller.StepWorkspace(arg, _cfg, _customDragHwnd);
+                        _customDragHwnd = IntPtr.Zero;
                         break;
                     case ACT_BACK_FORTH:
                         _controller.ToggleBackAndForth(_cfg);
@@ -1481,9 +1852,27 @@ namespace WorkspaceManager
             catch { }
         }
 
+        private static void BeginDragProbe()
+        {
+            _customDragHwnd = IntPtr.Zero;
+            _dragProbeHwnd = IntPtr.Zero;
+            if (!_cfg.DragFollow) return;
+            int btnVk = VirtualDesktopController.GetPrimaryMouseButtonVk();
+            if (!VirtualDesktopController.IsMouseButtonDown(btnVk)) return;
+
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return;
+            IntPtr root = Native.GetAncestor(fg, Native.GA_ROOT);
+            IntPtr cand = root != IntPtr.Zero ? root : fg;
+            if (Native.GetWindowRect(cand, out _dragProbeRect) && Native.GetCursorPos(out _dragProbeCursor))
+            {
+                _dragProbeHwnd = cand;
+            }
+        }
+
         private static void HookMouseInline()
         {
-            if (_mouseHook == IntPtr.Zero && _cfg.WheelScroll)
+            if (_mouseHook == IntPtr.Zero && (_cfg.WheelScroll || _cfg.DragFollow))
             {
                 _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProcDelegate, Native.GetModuleHandle(null), 0);
             }
@@ -1491,6 +1880,7 @@ namespace WorkspaceManager
 
         private static void UnhookMouseInline()
         {
+            _dragProbeHwnd = IntPtr.Zero;
             if (_mouseHook != IntPtr.Zero)
             {
                 Native.UnhookWindowsHookEx(_mouseHook);
@@ -1586,6 +1976,7 @@ namespace WorkspaceManager
                             else _rWinDown = true;
                             _winDownTick = Environment.TickCount;
                             _winUsedForWorkspace = false;
+                            BeginDragProbe();
                             HookMouseInline();
                         }
                     }
@@ -1691,25 +2082,60 @@ namespace WorkspaceManager
 
         private static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && wParam.ToInt32() == Native.WM_MOUSEWHEEL)
+            if (nCode >= 0)
             {
-                bool winDown = _lWinDown || _rWinDown ||
-                    ((Native.GetAsyncKeyState(Native.VK_LWIN) & 0x8000) != 0) ||
-                    ((Native.GetAsyncKeyState(Native.VK_RWIN) & 0x8000) != 0);
-                if (winDown && _cfg.WheelScroll)
+                int msg = wParam.ToInt32();
+                if (msg == Native.WM_MOUSEMOVE && _cfg.DragFollow && _dragProbeHwnd != IntPtr.Zero && _customDragHwnd == IntPtr.Zero)
                 {
-                    Native.MSLLHOOKSTRUCT ms = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
-                    short wheelDelta = (short)((ms.mouseData >> 16) & 0xFFFF);
-                    if (wheelDelta != 0)
+                    int btnVk = VirtualDesktopController.GetPrimaryMouseButtonVk();
+                    if (VirtualDesktopController.IsMouseButtonDown(btnVk))
                     {
-                        if (!_winUsedForWorkspace)
+                        Native.MSLLHOOKSTRUCT msMove = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
+                        int curDx = msMove.pt.x - _dragProbeCursor.x;
+                        int curDy = msMove.pt.y - _dragProbeCursor.y;
+                        if (Math.Abs(curDx) >= 2 || Math.Abs(curDy) >= 2)
                         {
-                            _winUsedForWorkspace = true;
-                            SendMaskKey();
+                            Native.RECT curRect;
+                            if (Native.GetWindowRect(_dragProbeHwnd, out curRect))
+                            {
+                                int winDx = curRect.Left - _dragProbeRect.Left;
+                                int winDy = curRect.Top - _dragProbeRect.Top;
+                                int oldW = _dragProbeRect.Right - _dragProbeRect.Left;
+                                int oldH = _dragProbeRect.Bottom - _dragProbeRect.Top;
+                                int newW = curRect.Right - curRect.Left;
+                                int newH = curRect.Bottom - curRect.Top;
+                                if (oldW == newW && oldH == newH && Math.Abs(winDx - curDx) <= 4 && Math.Abs(winDy - curDy) <= 4)
+                                {
+                                    _customDragHwnd = _dragProbeHwnd;
+                                }
+                            }
                         }
-                        int step = wheelDelta > 0 ? -1 : 1;
-                        Native.PostThreadMessage(_workerThreadId, Native.WM_APP_ACTION, new IntPtr(ACT_STEP), new IntPtr(step));
-                        return new IntPtr(1);
+                    }
+                    else
+                    {
+                        _dragProbeHwnd = IntPtr.Zero;
+                    }
+                }
+                else if (msg == Native.WM_MOUSEWHEEL)
+                {
+                    bool winDown = _lWinDown || _rWinDown ||
+                        ((Native.GetAsyncKeyState(Native.VK_LWIN) & 0x8000) != 0) ||
+                        ((Native.GetAsyncKeyState(Native.VK_RWIN) & 0x8000) != 0);
+                    if (winDown && _cfg.WheelScroll)
+                    {
+                        Native.MSLLHOOKSTRUCT ms = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
+                        short wheelDelta = (short)((ms.mouseData >> 16) & 0xFFFF);
+                        if (wheelDelta != 0)
+                        {
+                            if (!_winUsedForWorkspace)
+                            {
+                                _winUsedForWorkspace = true;
+                                SendMaskKey();
+                            }
+                            int step = wheelDelta > 0 ? -1 : 1;
+                            Native.PostThreadMessage(_workerThreadId, Native.WM_APP_ACTION, new IntPtr(ACT_STEP), new IntPtr(step));
+                            return new IntPtr(1);
+                        }
                     }
                 }
             }

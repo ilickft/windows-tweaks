@@ -3,6 +3,15 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.10.0 — Animeta Window Animations Tweak & Workspace Drag-Follow
+
+### Added
+- **New Tweak: `animeta` (`animeta.exe`)**:
+  - **Genie Open & Minimize**: Smooth curved Linux-style Genie emergence out of the app's live taskbar icon (`EVENT_OBJECT_SHOW` / `EVENT_SYSTEM_MINIMIZEEND`) and liquid S-curve funnel down into its exact taskbar button on minimize (`EVENT_SYSTEM_MINIMIZESTART`), plus optional `SpringPop`.
+  - **Taskbar-Aware Close vs. Unique Destroy**: Closing a window whose app remains on the taskbar (pinned or has another open window) glides back into its taskbar slot (`Genie Close`); closing an unpinned app's final window triggers a fast **Kinetic Shred** (with `Shatter` and `Vaporize` presets) right where the window closed.
+  - **Non-Nerd Windows 11 Settings GUI**: Double-clicking `animeta.exe` or running `animeta` starts the engine and opens a Mica Settings GUI featuring an interactive **Live Preview Stage**, **Test on Screen** button, preset selectors, duration/curve/slice sliders, excluded apps, and startup/Admin toggles.
+- **Workspace Drag-Follow (`workspace`)**: Dragging any window with the mouse while pressing `Win + 1..9` (or `Win + PageUp/Down` / `Win + MouseWheel`) now carries the dragged window along with the cursor onto the target virtual desktop (`drag_follow = true`).
+
 ## v1.9.0 — Taskbar Windows Button Replacement, Admin-Window Support & Updater Fixes
 
 ### Added

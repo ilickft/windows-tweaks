@@ -37,7 +37,8 @@ jobs:
             'update.ps1',
             'tweaks\workspace\workspace.ps1',
             'tweaks\shortcuts\shortcuts.ps1',
-            'tweaks\launcher\launcher.ps1'
+            'tweaks\launcher\launcher.ps1',
+            'tweaks\animeta\animeta.ps1'
           )
           $tokens = $null
           foreach ($path in $scripts) {
@@ -49,13 +50,14 @@ jobs:
           }
           Write-Host "All PowerShell scripts parsed cleanly."
 
-      - name: Build workspace, shortcuts, and launcher EXEs
+      - name: Build workspace, shortcuts, launcher, and animeta EXEs
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           .\tweaks\workspace\workspace.ps1 build
           .\tweaks\shortcuts\shortcuts.ps1 build
           .\tweaks\launcher\launcher.ps1 build
+          .\tweaks\animeta\animeta.ps1 build
 
       - name: Smoke test built EXEs
         shell: powershell
@@ -92,6 +94,21 @@ jobs:
           Remove-Item -Force 'tweaks\launcher\bin\launcher.json' -ErrorAction SilentlyContinue
           Remove-Item -Force 'tweaks\launcher\launcher.json' -ErrorAction SilentlyContinue
 
+          $psi3 = New-Object System.Diagnostics.ProcessStartInfo
+          $psi3.FileName = (Resolve-Path 'tweaks\animeta\bin\animeta.exe').Path
+          $psi3.Arguments = '--status'
+          $psi3.UseShellExecute = $false
+          $psi3.RedirectStandardOutput = $true
+          $psi3.CreateNoWindow = $true
+          $p3 = [System.Diagnostics.Process]::Start($psi3)
+          $out3 = $p3.StandardOutput.ReadToEnd().Trim()
+          $p3.WaitForExit()
+          Write-Host "animeta.exe --status => $out3"
+          if ($out3 -notmatch 'open=Genie' -or $out3 -notmatch 'minimize=Genie' -or $out3 -notmatch 'closeTaskbar=Genie' -or $out3 -notmatch 'closeDestroy=Shred') {
+            throw "Unexpected animeta.exe --status output: $out3"
+          }
+          Remove-Item -Recurse -Force 'tweaks\animeta\config' -ErrorAction SilentlyContinue
+
       - name: Package release assets and checksums
         shell: powershell
         run: |
@@ -102,15 +119,16 @@ jobs:
           Copy-Item 'tweaks\shortcuts\bin\shortcuts.exe' 'release-assets\shortcuts.exe' -Force
           Copy-Item 'tweaks\shortcuts\bin\shortcuts-ui.exe' 'release-assets\shortcuts-ui.exe' -Force
           Copy-Item 'tweaks\launcher\bin\launcher.exe' 'release-assets\launcher.exe' -Force
+          Copy-Item 'tweaks\animeta\bin\animeta.exe' 'release-assets\animeta.exe' -Force
           Copy-Item 'tweaks\workspace\workspace.ini' 'release-assets\workspace.ini' -Force
 
           $stage = Join-Path $env:RUNNER_TEMP 'windows-tweaks-portable'
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force -Path "$stage\apps", "$stage\config", "$stage\scripts" | Out-Null
 
-          Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe', 'release-assets\launcher.exe' "$stage\apps\" -Force
+          Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe', 'release-assets\launcher.exe', 'release-assets\animeta.exe' "$stage\apps\" -Force
           Copy-Item 'tweaks\workspace\workspace.ini' "$stage\config\workspace.ini" -Force
-          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1', 'tweaks\launcher\launcher.cs', 'tweaks\launcher\launcher.ps1', 'update.ps1' "$stage\scripts\" -Force
+          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1', 'tweaks\launcher\launcher.cs', 'tweaks\launcher\launcher.ps1', 'tweaks\animeta\animeta-common.cs', 'tweaks\animeta\animeta-engine.cs', 'tweaks\animeta\animeta-gui.cs', 'tweaks\animeta\animeta.ps1', 'update.ps1' "$stage\scripts\" -Force
           Copy-Item 'README.md', 'VERSION' "$stage\" -Force
 
           Compress-Archive -Path "$stage\*" -DestinationPath 'release-assets\windows-tweaks-portable.zip' -Force
@@ -236,6 +254,7 @@ jobs:
 
           $notes.Add('### Downloads')
           $notes.Add('- `windows-tweaks-portable.zip` - Complete portable bundle (`apps/`, `config/`, `scripts/`)')
+          $notes.Add('- `animeta.exe` - Animated Genie open/minimize/close & unique Shred destroy engine + GUI')
           $notes.Add('- `launcher.exe` - COSMIC-style Start Menu replacement + Settings GUI')
           $notes.Add('- `shortcuts-ui.exe` + `shortcuts.exe` - Windows 11 Settings Shortcut Customizer')
           $notes.Add('- `workspace.exe` (+ `workspace.ini`) - Linux-style virtual workspace switcher')
@@ -268,6 +287,7 @@ jobs:
             release-assets/shortcuts.exe
             release-assets/shortcuts-ui.exe
             release-assets/launcher.exe
+            release-assets/animeta.exe
             release-assets/workspace.ini
             release-assets/windows-tweaks-portable.zip
             release-assets/SHA256SUMS.txt

@@ -6,7 +6,7 @@ Linux-style virtual desktop switcher for Windows 11 inspired by **i3**, **Hyprla
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Win + 1..9` | Switch to workspace `1..9` (auto-creates missing desktops) |
+| `Win + 1..9` | Switch to workspace `1..9` (auto-creates missing desktops; if dragging a window, carries it with the cursor!) |
 | `Win + Shift + 1..9` | Move active window to workspace `1..9` and follow |
 | `Win + Alt + 1..9` | Move active window silently (stay on current workspace) |
 | `Win + PageUp` / `Win + PageDown` | Previous / Next workspace |

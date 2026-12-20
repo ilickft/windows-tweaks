@@ -6,9 +6,10 @@ A collection of lightweight, zero-bloat Windows 11 tweaks compiled natively from
 
 | Tweak | What it does | Guide |
 | :--- | :--- | :--- |
-| **`workspace`** | Linux-style (`i3` / `Hyprland` / `GNOME`) virtual workspaces: `Win + 1..9` switching, auto-creation, gallery slide animations, `Win + Shift + 1..9` window move, `Win + MouseWheel` scroll. | [tweaks/workspace/README.md](tweaks/workspace/README.md) |
+| **`workspace`** | Linux-style (`i3` / `Hyprland` / `GNOME`) virtual workspaces: `Win + 1..9` switching (and carrying dragged windows with cursor), auto-creation, gallery slide animations, `Win + Shift + 1..9` window move, `Win + MouseWheel` scroll. | [tweaks/workspace/README.md](tweaks/workspace/README.md) |
 | **`shortcuts`** | Windows 11 Settings-themed GUI (Mica, Dark/Light theme, Accent color) + background daemon to inspect, disable, remap **55 built-in Windows shortcuts** and add new custom shortcuts without touching unmodified defaults. | [tweaks/shortcuts/README.md](tweaks/shortcuts/README.md) |
 | **`launcher`** | Pop!_OS COSMIC-style floating launcher replacing the `Win`-tap Start Menu at **0% idle CPU**: `Ctrl + 1..9` open & minimized window switching, app/math/command search, optional Left/Right widget panels (off by default), and Windows 11 Settings GUI. | [tweaks/launcher/README.md](tweaks/launcher/README.md) |
+| **`animeta`** | Linux-style window open/minimize animations (**Genie Open**, **Genie Minimize**, **Genie Close** to taskbar icon, and unique **Kinetic Shred** / **Shatter** / **Vaporize** destroy animations when apps leave the taskbar) + friendly Windows 11 Settings GUI with live preview. | [tweaks/animeta/README.md](tweaks/animeta/README.md) |
 
 ---
 
@@ -20,6 +21,7 @@ Download ready-to-run binaries directly from the **[Releases page](https://githu
 - **`windows-tweaks-portable.zip`** — Complete portable bundle (`apps/`, `config/`, `scripts/`).
 - **`shortcuts-ui.exe`** + **`shortcuts.exe`** — Drop into any folder and open `shortcuts-ui.exe` for the Windows 11 Settings GUI.
 - **`launcher.exe`** — Standalone COSMIC-style Win-key launcher + Settings GUI.
+- **`animeta.exe`** — Standalone window animations daemon + non-nerd Settings GUI with live preview.
 - **`workspace.exe`** (+ optional `workspace.ini`) — Standalone virtual desktop switcher daemon.
 
 ### 2. One-Line Install (Installs `workspace`, `shortcuts`, and `launcher`)
@@ -44,6 +46,9 @@ $install = [scriptblock]::Create((irm https://raw.githubusercontent.com/ilickft/
 # Install only the COSMIC Start Menu launcher replacement
 & $install -Tweak launcher
 
+# Install only Animeta window animations + GUI
+& $install -Tweak animeta
+
 # Install with Administrator privileges (allows shortcuts over elevated apps like Task Manager)
 & $install -Elevated
 
@@ -65,6 +70,7 @@ Or run any tweak directly from the cloned repository without installing to `%LOC
 .\tweaks\shortcuts\shortcuts.ps1       # Opens the Windows 11 Settings-style Shortcuts GUI
 .\tweaks\workspace\workspace.ps1 start # Starts the workspace daemon
 .\tweaks\launcher\launcher.ps1 start   # Starts the COSMIC Start Menu launcher daemon
+.\tweaks\animeta\animeta.ps1           # Opens the Animeta Settings GUI & starts animation engine
 ```
 
 ---
@@ -120,7 +126,21 @@ launcher update           # Update launcher to newest GitHub version
 launcher uninstall        # Remove logon startup and restore Windows Start Menu
 ```
 
-See [tweaks/workspace/README.md](tweaks/workspace/README.md), [tweaks/shortcuts/README.md](tweaks/shortcuts/README.md), and [tweaks/launcher/README.md](tweaks/launcher/README.md) for full configuration tables and command references.
+### `animeta` — Window Open, Minimize & Destroy Animations
+
+- **Genie Open & Minimize** — Smooth curved Genie emergence from the app's taskbar button on open/unminimize and liquid S-curve funnel back into the taskbar button on minimize (`SpringPop` also included).
+- **Taskbar-Aware Close vs. Unique Destroy** — Closing a pinned app or one with another open window glides it smoothly back into its taskbar slot (**Genie Close**); closing an unpinned app's final window plays a snappy **Kinetic Shred** (or **Shatter** / **Vaporize**) destroy animation right in place.
+- **Friendly Settings GUI** — Double-click `animeta.exe` or run `animeta` for a Windows 11 Settings GUI with an interactive **Live Preview Stage**, **Test on Screen** button, duration/curve/slice sliders, and startup/Admin toggles.
+
+```powershell
+animeta                   # Start engine & open Settings GUI
+animeta start [-Elevated] # Start background animation engine
+animeta status            # Show PID, CPU, RAM, and active presets
+animeta preview destroy   # Preview destroy animation on screen
+animeta uninstall         # Remove logon startup and stop daemon
+```
+
+See [tweaks/workspace/README.md](tweaks/workspace/README.md), [tweaks/shortcuts/README.md](tweaks/shortcuts/README.md), [tweaks/launcher/README.md](tweaks/launcher/README.md), and [tweaks/animeta/README.md](tweaks/animeta/README.md) for full configuration tables and command references.
 
 ---
 
@@ -134,6 +154,7 @@ See [tweaks/workspace/README.md](tweaks/workspace/README.md), [tweaks/shortcuts/
 workspace uninstall
 shortcuts uninstall
 launcher uninstall
+animeta uninstall
 ```
 
 ---

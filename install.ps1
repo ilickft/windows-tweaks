@@ -17,7 +17,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher')]
+    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher', 'animeta')]
     [string]$Tweak = 'all',
 
     [string]$Dir = '',
@@ -89,12 +89,14 @@ function Invoke-WindowsTweaksInstall {
     $wsScript = Join-Path $scriptsDir 'workspace.ps1'
     $scScript = Join-Path $scriptsDir 'shortcuts.ps1'
     $laScript = Join-Path $scriptsDir 'launcher.ps1'
+    $anScript = Join-Path $scriptsDir 'animeta.ps1'
 
     $localRoot = $null
     if (-not [string]::IsNullOrEmpty($LocalSourceDir)) {
         if ((Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\workspace\workspace.cs')) -or
             (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\shortcuts\shortcuts-daemon.cs')) -or
-            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\launcher\launcher.cs'))) {
+            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\launcher\launcher.cs')) -or
+            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\animeta\animeta-common.cs'))) {
             $localRoot = $LocalSourceDir
         }
     }
@@ -171,6 +173,7 @@ function Invoke-WindowsTweaksInstall {
     $installWs = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'workspace')
     $installSc = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'shortcuts')
     $installLa = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'launcher')
+    $installAn = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'animeta')
 
     if ($DoUninstall) {
         Write-Host "Uninstalling windows-tweaks ($SelectedTweak) from $InstallDir..." -ForegroundColor Yellow
@@ -182,6 +185,9 @@ function Invoke-WindowsTweaksInstall {
         }
         if ($installLa -and (Test-Path -LiteralPath $laScript)) {
             try { & $laScript uninstall } catch { }
+        }
+        if ($installAn -and (Test-Path -LiteralPath $anScript)) {
+            try { & $anScript uninstall } catch { }
         }
         if ($SelectedTweak -eq 'all') {
             Remove-FromUserPath -TargetBin $binDir
@@ -279,6 +285,32 @@ function Invoke-WindowsTweaksInstall {
         }
     }
 
+    if ($installAn) {
+        $anWasElevated = $UseElevated -or (Test-IsElevatedTask 'WindowsTweaksAnimeta')
+        if (Test-Path -LiteralPath $anScript) {
+            try { & $anScript stop | Out-Null } catch { }
+        }
+        Write-Host "[animeta] Fetching files & compiling animation engine + GUI..." -ForegroundColor Yellow
+        Install-PayloadFile -RelPath 'tweaks\animeta\animeta-common.cs' -Destination (Join-Path $scriptsDir 'animeta-common.cs')
+        Install-PayloadFile -RelPath 'tweaks\animeta\animeta-engine.cs' -Destination (Join-Path $scriptsDir 'animeta-engine.cs')
+        Install-PayloadFile -RelPath 'tweaks\animeta\animeta-gui.cs'    -Destination (Join-Path $scriptsDir 'animeta-gui.cs')
+        Install-PayloadFile -RelPath 'tweaks\animeta\animeta.ps1'       -Destination $anScript
+
+        $anCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\animeta.ps1`" %*`r`n"
+        Set-Content -LiteralPath (Join-Path $binDir 'animeta.cmd') -Value $anCmd -Encoding Ascii
+        & $anScript build
+
+        if ($SkipStartup) {
+            if ($anWasElevated) { & $anScript start -Elevated } else { & $anScript start }
+        } else {
+            if ($anWasElevated) { & $anScript install -Elevated } else { & $anScript install }
+        }
+
+        if ($LaunchGui) {
+            & $anScript gui
+        }
+    }
+
     Add-ToUserPath -TargetBin $binDir
 
     try { Install-PayloadFile -RelPath 'VERSION' -Destination (Join-Path $InstallDir 'VERSION') } catch { }
@@ -292,7 +324,7 @@ function Invoke-WindowsTweaksInstall {
     Write-Host "windows-tweaks installed successfully!" -ForegroundColor Green
     Write-Host "  Install dir : $InstallDir"
     Write-Host "  Config dir  : $configDir"
-    Write-Host "  Updater CLI : run 'windows-tweaks' (or 'windows-tweaks launcher|shortcuts|workspace')" -ForegroundColor DarkCyan
+    Write-Host "  Updater CLI : run 'windows-tweaks' (or 'windows-tweaks launcher|shortcuts|workspace|animeta')" -ForegroundColor DarkCyan
     if ($installWs) {
         Write-Host "  workspace   : running (Win+1..9 workspaces) -> run 'workspace status'" -ForegroundColor Cyan
     }
@@ -301,6 +333,9 @@ function Invoke-WindowsTweaksInstall {
     }
     if ($installLa) {
         Write-Host "  launcher    : running (Win tap COSMIC)      -> run 'launcher settings' for widgets/options" -ForegroundColor Cyan
+    }
+    if ($installAn) {
+        Write-Host "  animeta     : running (Genie & Shred FX)    -> run 'animeta' to open GUI" -ForegroundColor Cyan
     }
 }
 
