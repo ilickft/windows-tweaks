@@ -27,11 +27,29 @@ param(
     [switch]$OpenGui,
     [switch]$Uninstall,
     [ValidateSet('ask', 'yes', 'no')]
-    [string]$DisableSystemHosts = 'ask'
+    [string]$DisableSystemHosts = 'ask',
+    [switch]$Update,
+    [switch]$Select
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+if ($Update -or $Select) {
+    $localUpdate = $null
+    if ($null -ne $MyInvocation -and $null -ne $MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path'] -and -not [string]::IsNullOrEmpty($MyInvocation.MyCommand.Path)) {
+        $cand = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'update.ps1'
+        if (Test-Path -LiteralPath $cand) { $localUpdate = $cand }
+    }
+    if ($localUpdate) {
+        & $localUpdate -Tweak $Tweak -Dir $Dir -Select:$Select -Elevated:$Elevated
+    } else {
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+        $uCode = (Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ilickft/windows-tweaks/main/update.ps1' -UseBasicParsing -TimeoutSec 30).Content
+        & ([scriptblock]::Create($uCode)) -Tweak $Tweak -Dir $Dir -Select:$Select -Elevated:$Elevated
+    }
+    return
+}
 
 $scriptRoot = $null
 if ($null -ne $MyInvocation -and $null -ne $MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) {
@@ -250,10 +268,18 @@ function Invoke-WindowsTweaksInstall {
 
     Add-ToUserPath -TargetBin $binDir
 
+    try { Install-PayloadFile -RelPath 'VERSION' -Destination (Join-Path $InstallDir 'VERSION') } catch { }
+    try {
+        Install-PayloadFile -RelPath 'update.ps1' -Destination (Join-Path $scriptsDir 'update.ps1')
+        $wtCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\update.ps1`" %*`r`n"
+        Set-Content -LiteralPath (Join-Path $binDir 'windows-tweaks.cmd') -Value $wtCmd -Encoding Ascii
+    } catch { }
+
     Write-Host ""
     Write-Host "windows-tweaks installed successfully!" -ForegroundColor Green
     Write-Host "  Install dir : $InstallDir"
     Write-Host "  Config dir  : $configDir"
+    Write-Host "  Updater CLI : run 'windows-tweaks' (or 'windows-tweaks launcher|shortcuts|workspace')" -ForegroundColor DarkCyan
     if ($installWs) {
         Write-Host "  workspace   : running (Win+1..9 workspaces) -> run 'workspace status'" -ForegroundColor Cyan
     }

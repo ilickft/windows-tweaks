@@ -349,6 +349,65 @@ namespace WindowsTweaks.Launcher
         [DllImport("user32.dll")]
         public static extern bool LockWorkStation();
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct SHFILEINFOW
+        {
+            public IntPtr hIcon;
+            public int iIcon;
+            public uint dwAttributes;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szDisplayName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+            public string szTypeName;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHGetFileInfoW")]
+        public static extern IntPtr SHGetFileInfo(IntPtr pszPath, uint dwFileAttributes, ref SHFILEINFOW psfi, uint cbFileInfo, uint uFlags);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SHGetNameFromIDList(IntPtr pidl, int sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SIZE { public int cx; public int cy; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAP { public int bmType, bmWidth, bmHeight, bmWidthBytes; public ushort bmPlanes, bmBitsPixel; public IntPtr bmBits; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFOHEADER
+        {
+            public uint biSize;
+            public int biWidth, biHeight;
+            public ushort biPlanes, biBitCount;
+            public uint biCompression, biSizeImage;
+            public int biXPelsPerMeter, biYPelsPerMeter;
+            public uint biClrUsed, biClrImportant;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SHCreateItemFromIDList(IntPtr pidl, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+
+        [DllImport("gdi32.dll")]
+        public static extern int GetObject(IntPtr hgdiobj, int cbBuffer, out BITMAP lpvObject);
+
+        [DllImport("gdi32.dll")]
+        public static extern int GetDIBits(IntPtr hdc, IntPtr hbmp, uint uStartScan, uint cScanLines, byte[] lpvBits, ref BITMAPINFOHEADER lpbmi, uint uUsage);
+
+        [DllImport("gdi32.dll")]
+        public static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("powrprof.dll", SetLastError = true)]
+        public static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
@@ -676,11 +735,18 @@ namespace WindowsTweaks.Launcher
         public int GlassOpacity = 32;              // 10..100
         public int AeroReflection = 35;            // 0..100
         public bool PreferDedicatedGpu = true;
+        public bool ShowTaskbarPinnedRow = true;
+        public bool AutoCheckUpdates = false;
+        public string UpdateTarget = "all";        // all | launcher | shortcuts | workspace
+        public List<string> QuickActions = new List<string> { "Lock", "DisplayOff", "TaskManager", "Settings" };
+
+        public const string AppVersion = "1.8.0";
 
         public LauncherConfig Clone()
         {
             LauncherConfig c = (LauncherConfig)MemberwiseClone();
             c.PinnedApps = new List<string>(PinnedApps);
+            c.QuickActions = new List<string>(QuickActions);
             return c;
         }
 
@@ -796,6 +862,17 @@ namespace WindowsTweaks.Launcher
             AppendInt(sb, "glassOpacity", cfg.GlassOpacity, true);
             AppendInt(sb, "aeroReflection", cfg.AeroReflection, true);
             AppendBool(sb, "preferDedicatedGpu", cfg.PreferDedicatedGpu, true);
+            AppendBool(sb, "showTaskbarPinnedRow", cfg.ShowTaskbarPinnedRow, true);
+            AppendBool(sb, "autoCheckUpdates", cfg.AutoCheckUpdates, true);
+            AppendStr(sb, "updateTarget", cfg.UpdateTarget, true);
+
+            sb.Append("  \"quickActions\": [");
+            for (int i = 0; i < cfg.QuickActions.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append('"').Append(Escape(cfg.QuickActions[i] ?? "")).Append('"');
+            }
+            sb.AppendLine("],");
 
             sb.Append("  \"pinnedApps\": [");
             for (int i = 0; i < cfg.PinnedApps.Count; i++)
@@ -894,19 +971,30 @@ namespace WindowsTweaks.Launcher
                         case "customNote": cfg.CustomNote = v; break;
                         case "backdropStyle": cfg.BackdropStyle = v; break;
                         case "customBackdropBase": cfg.CustomBackdropBase = LauncherConfig.NormalizeBaseBackdrop(v); break;
+                        case "updateTarget": cfg.UpdateTarget = v; break;
                     }
                 }
                 else if (idx < s.Length && s[idx] == '[')
                 {
                     idx++;
-                    cfg.PinnedApps.Clear();
+                    List<string> arr = new List<string>();
                     while (idx < s.Length)
                     {
                         SkipWs(s, ref idx);
                         if (idx >= s.Length || s[idx] == ']') { idx++; break; }
                         if (s[idx] == ',') { idx++; continue; }
-                        if (s[idx] == '"') cfg.PinnedApps.Add(ReadString(s, ref idx));
+                        if (s[idx] == '"') arr.Add(ReadString(s, ref idx));
                         else break;
+                    }
+                    if (string.Equals(key, "quickActions", StringComparison.Ordinal))
+                    {
+                        cfg.QuickActions.Clear();
+                        cfg.QuickActions.AddRange(arr);
+                    }
+                    else if (string.Equals(key, "pinnedApps", StringComparison.Ordinal))
+                    {
+                        cfg.PinnedApps.Clear();
+                        cfg.PinnedApps.AddRange(arr);
                     }
                 }
                 else
@@ -925,6 +1013,8 @@ namespace WindowsTweaks.Launcher
                         case "enableSettingsSearch": cfg.EnableSettingsSearch = b; break;
                         case "animateDesktopSwitch": cfg.AnimateDesktopSwitch = b; break;
                         case "preferDedicatedGpu": cfg.PreferDedicatedGpu = b; break;
+                        case "showTaskbarPinnedRow": cfg.ShowTaskbarPinnedRow = b; break;
+                        case "autoCheckUpdates": cfg.AutoCheckUpdates = b; break;
                         case "maxResults":
                             if (int.TryParse(tok, out num) && num >= 3 && num <= 15) cfg.MaxResults = num;
                             break;
@@ -976,6 +1066,13 @@ namespace WindowsTweaks.Launcher
             }
             return sb.ToString();
         }
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+    internal interface IShellItemImageFactory
+    {
+        [PreserveSig]
+        int GetImage(Native.SIZE size, int flags, out IntPtr phbm);
     }
 
     internal enum LauncherItemKind
@@ -1095,7 +1192,258 @@ namespace WindowsTweaks.Launcher
         private static readonly Dictionary<string, ImageSource> IconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
         private static List<LauncherItem> _cachedApps = new List<LauncherItem>();
         private static DateTime _lastAppIndexUtc = DateTime.MinValue;
+        private static int _lastTaskbarChanges = int.MinValue;
+        private static List<LauncherItem> _cachedTaskbarApps = new List<LauncherItem>();
         private static readonly object AppLock = new object();
+
+        private static ImageSource ResolveTaskbarItemIcon(IntPtr pidl, string target, string displayName)
+        {
+            if (string.Equals(target, "Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(displayName, "File Explorer", StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrEmpty(target) && target.EndsWith("File Explorer.lnk", StringComparison.OrdinalIgnoreCase)))
+            {
+                string exp = Environment.ExpandEnvironmentVariables(@"%WINDIR%\explorer.exe");
+                if (File.Exists(exp))
+                {
+                    ImageSource expIco = GetExeIcon(exp);
+                    if (expIco != null) return expIco;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(target) && target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(target))
+            {
+                try
+                {
+                    Type shType = Type.GetTypeFromProgID("WScript.Shell");
+                    if (shType != null)
+                    {
+                        object sh = Activator.CreateInstance(shType);
+                        object sc = shType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { target });
+                        string tp = (string)sc.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, sc, null);
+                        if (!string.IsNullOrEmpty(tp) && File.Exists(tp))
+                        {
+                            ImageSource exeIco = GetExeIcon(tp);
+                            if (exeIco != null) return exeIco;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                Guid iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+                object factoryObj;
+                if (Native.SHCreateItemFromIDList(pidl, ref iid, out factoryObj) == 0 && factoryObj is IShellItemImageFactory)
+                {
+                    IntPtr hbm;
+                    int hr = ((IShellItemImageFactory)factoryObj).GetImage(new Native.SIZE { cx = 48, cy = 48 }, 0x00, out hbm);
+                    if (hr == 0 && hbm != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            Native.BITMAP bm;
+                            if (Native.GetObject(hbm, Marshal.SizeOf(typeof(Native.BITMAP)), out bm) > 0 && bm.bmWidth > 0 && bm.bmHeight > 0)
+                            {
+                                Native.BITMAPINFOHEADER bmi = new Native.BITMAPINFOHEADER
+                                {
+                                    biSize = (uint)Marshal.SizeOf(typeof(Native.BITMAPINFOHEADER)),
+                                    biWidth = bm.bmWidth,
+                                    biHeight = -bm.bmHeight,
+                                    biPlanes = 1,
+                                    biBitCount = 32,
+                                    biCompression = 0
+                                };
+                                byte[] px = new byte[bm.bmWidth * bm.bmHeight * 4];
+                                IntPtr hdc = Native.GetDC(IntPtr.Zero);
+                                try
+                                {
+                                    if (Native.GetDIBits(hdc, hbm, 0, (uint)bm.bmHeight, px, ref bmi, 0) > 0)
+                                    {
+                                        BitmapSource bs = BitmapSource.Create(bm.bmWidth, bm.bmHeight, 96, 96, PixelFormats.Bgra32, null, px, bm.bmWidth * 4);
+                                        bs.Freeze();
+                                        return bs;
+                                    }
+                                }
+                                finally { Native.ReleaseDC(IntPtr.Zero, hdc); }
+                            }
+                        }
+                        finally { Native.DeleteObject(hbm); }
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        public static List<LauncherItem> GetTaskbarPinnedApps()
+        {
+            List<LauncherItem> list = new List<LauncherItem>();
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband"))
+                {
+                    if (k != null)
+                    {
+                        int changes = 0;
+                        object chObj = k.GetValue("FavoritesChanges");
+                        if (chObj is int) changes = (int)chObj;
+
+                        lock (AppLock)
+                        {
+                            if (changes != 0 && changes == _lastTaskbarChanges && _cachedTaskbarApps.Count > 0)
+                            {
+                                return new List<LauncherItem>(_cachedTaskbarApps);
+                            }
+                        }
+
+                        byte[] data = k.GetValue("Favorites") as byte[];
+                        if (data != null && data.Length > 5)
+                        {
+                            int p = 0;
+                            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            while (p + 5 <= data.Length)
+                            {
+                                byte tag = data[p];
+                                if (tag == 0xFF) break;
+                                int len = BitConverter.ToInt32(data, p + 1);
+                                if (len <= 0 || p + 5 + len > data.Length) break;
+
+                                IntPtr pidl = Marshal.AllocHGlobal(len);
+                                try
+                                {
+                                    Marshal.Copy(data, p + 5, pidl, len);
+                                    Native.SHFILEINFOW shfi = new Native.SHFILEINFOW();
+                                    // SHGFI_PIDL(0x8) | SHGFI_DISPLAYNAME(0x200)
+                                    Native.SHGetFileInfo(pidl, 0, ref shfi, (uint)Marshal.SizeOf(typeof(Native.SHFILEINFOW)), 0x8 | 0x200);
+
+                                    string parseName = "";
+                                    try { Native.SHGetNameFromIDList(pidl, unchecked((int)0x80028000), out parseName); }
+                                    catch { }
+
+                                    string disp = !string.IsNullOrWhiteSpace(shfi.szDisplayName) ? shfi.szDisplayName.Trim() : "";
+                                    if (string.IsNullOrEmpty(disp))
+                                    {
+                                        try { Native.SHGetNameFromIDList(pidl, 0, out disp); }
+                                        catch { }
+                                    }
+                                    string target = !string.IsNullOrWhiteSpace(parseName) ? parseName.Trim() : disp;
+                                    if (!string.IsNullOrEmpty(target) && seen.Add(target))
+                                    {
+                                        ImageSource iconSrc = ResolveTaskbarItemIcon(pidl, target, disp);
+                                        if (iconSrc == null)
+                                        {
+                                            Native.SHGetFileInfo(pidl, 0, ref shfi, (uint)Marshal.SizeOf(typeof(Native.SHFILEINFOW)), 0x8 | 0x100);
+                                            try
+                                            {
+                                                if (shfi.hIcon != IntPtr.Zero)
+                                                {
+                                                    BitmapSource bs = Imaging.CreateBitmapSourceFromHIcon(
+                                                        shfi.hIcon, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                                                    bs.Freeze();
+                                                    iconSrc = bs;
+                                                }
+                                            }
+                                            finally
+                                            {
+                                                if (shfi.hIcon != IntPtr.Zero) Native.DestroyIcon(shfi.hIcon);
+                                            }
+                                        }
+                                        LauncherItem item = new LauncherItem();
+                                        item.Kind = LauncherItemKind.InstalledApp;
+                                        item.Title = !string.IsNullOrEmpty(disp) ? disp : System.IO.Path.GetFileNameWithoutExtension(target);
+                                        item.Target = target;
+                                        item.IconImage = iconSrc;
+                                        item.FallbackGlyph = "\uE71D";
+                                        list.Add(item);
+                                    }
+                                }
+                                finally
+                                {
+                                    Marshal.FreeHGlobal(pidl);
+                                }
+                                p += 5 + len;
+                            }
+
+                            if (list.Count > 0)
+                            {
+                                lock (AppLock)
+                                {
+                                    _lastTaskbarChanges = changes;
+                                    _cachedTaskbarApps = new List<LauncherItem>(list);
+                                }
+                                return list;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                string tbDir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+                if (Directory.Exists(tbDir))
+                {
+                    string[] lnks = Directory.GetFiles(tbDir, "*.lnk");
+                    for (int i = 0; i < lnks.Length; i++)
+                    {
+                        LauncherItem item = new LauncherItem();
+                        item.Kind = LauncherItemKind.InstalledApp;
+                        item.Title = System.IO.Path.GetFileNameWithoutExtension(lnks[i]);
+                        item.Target = lnks[i];
+                        item.IconImage = GetExeIcon(lnks[i]);
+                        item.FallbackGlyph = "\uE71D";
+                        list.Add(item);
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        public static void LaunchTarget(string target)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return;
+            string t = target.Trim();
+            try
+            {
+                if (t.StartsWith(">"))
+                {
+                    string cmd = t.Substring(1).Trim();
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = "-NoExit -NoProfile -ExecutionPolicy Bypass -Command \"" + cmd.Replace("\"", "\\\"") + "\"",
+                        UseShellExecute = true
+                    });
+                }
+                else if (File.Exists(t) || Directory.Exists(t) || t.Contains("://") || t.Contains(":"))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = t, UseShellExecute = true });
+                }
+                else if (t.Contains("!") && !t.Contains("\\"))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = "shell:AppsFolder\\" + t, UseShellExecute = true });
+                }
+                else
+                {
+                    int sp = t.IndexOf(' ');
+                    if (sp > 0)
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = t.Substring(0, sp), Arguments = t.Substring(sp + 1), UseShellExecute = true });
+                    }
+                    else
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = t, UseShellExecute = true });
+                    }
+                }
+            }
+            catch { }
+        }
 
         public static ImageSource GetExeIcon(string path)
         {
@@ -1772,6 +2120,37 @@ namespace WindowsTweaks.Launcher
             return _sliderStyle;
         }
 
+        private static Style _taskbarPillStyle;
+        public static Style CreateTaskbarPillStyle()
+        {
+            if (_taskbarPillStyle != null) return _taskbarPillStyle;
+            _taskbarPillStyle = (Style)XamlReader.Parse(
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>" +
+                "  <Setter Property='Background' Value='Transparent'/>" +
+                "  <Setter Property='BorderBrush' Value='Transparent'/>" +
+                "  <Setter Property='BorderThickness' Value='1'/>" +
+                "  <Setter Property='Focusable' Value='False'/>" +
+                "  <Setter Property='Cursor' Value='Hand'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='Button'>" +
+                "        <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6' Padding='{TemplateBinding Padding}'>" +
+                "          <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>" +
+                "        </Border>" +
+                "        <ControlTemplate.Triggers>" +
+                "          <Trigger Property='IsMouseOver' Value='True'>" +
+                "            <Setter TargetName='Bd' Property='Background' Value='{DynamicResource SubtleHoverBg}'/>" +
+                "            <Setter TargetName='Bd' Property='BorderBrush' Value='{DynamicResource CardBorder}'/>" +
+                "          </Trigger>" +
+                "        </ControlTemplate.Triggers>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>");
+            return _taskbarPillStyle;
+        }
+
         public static void ApplyLauncherBackdrop(Window w, Panel fallbackPanel, LauncherConfig cfg)
         {
             IntPtr hwnd = new WindowInteropHelper(w).Handle;
@@ -1896,13 +2275,14 @@ namespace WindowsTweaks.Launcher
                 "  <Setter Property='BorderBrush' Value='" + bd + "'/>" +
                 "  <Setter Property='BorderThickness' Value='1'/>" +
                 "  <Setter Property='Padding' Value='12,6'/>" +
+                "  <Setter Property='HorizontalContentAlignment' Value='Center'/>" +
                 "  <Setter Property='FontSize' Value='13'/>" +
                 "  <Setter Property='Cursor' Value='Hand'/>" +
                 "  <Setter Property='Template'>" +
                 "    <Setter.Value>" +
                 "      <ControlTemplate TargetType='Button'>" +
                 "        <Border x:Name='Bd' CornerRadius='5' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' Padding='{TemplateBinding Padding}'>" +
-                "          <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>" +
+                "          <ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center'/>" +
                 "        </Border>" +
                 "        <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Bd' Property='Background' Value='" + hv + "'/></Trigger></ControlTemplate.Triggers>" +
                 "      </ControlTemplate>" +
@@ -2094,6 +2474,213 @@ namespace WindowsTweaks.Launcher
         }
     }
 
+    internal sealed class QuickActionSpec
+    {
+        public readonly string Id;
+        public readonly string Label;
+        public readonly string Glyph;
+        public readonly string Command;
+        public QuickActionSpec(string id, string label, string glyph, string command)
+        {
+            Id = id;
+            Label = label;
+            Glyph = glyph;
+            Command = command;
+        }
+    }
+
+    internal static class QuickActionCatalog
+    {
+        public static readonly QuickActionSpec[] Builtins = new QuickActionSpec[]
+        {
+            new QuickActionSpec("Lock", "Lock PC", "\uE72E", ""),
+            new QuickActionSpec("DisplayOff", "Turn Off Display", "\uE7F4", ""),
+            new QuickActionSpec("Sleep", "Sleep PC", "\uE708", ""),
+            new QuickActionSpec("TaskManager", "Task Manager", "\uE9D9", "taskmgr.exe"),
+            new QuickActionSpec("Settings", "Windows Settings", "\uE713", "ms-settings:"),
+            new QuickActionSpec("Terminal", "Terminal", "\uE756", "wt.exe"),
+            new QuickActionSpec("Explorer", "File Explorer", "\uEC50", "explorer.exe"),
+            new QuickActionSpec("Screenshot", "Snipping Tool", "\uE722", "ms-screenclip:"),
+            new QuickActionSpec("ControlPanel", "Control Panel", "\uE913", "control.exe"),
+            new QuickActionSpec("RunDialog", "Run Dialog", "\uE756", "explorer.exe shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"),
+            new QuickActionSpec("EmptyRecycleBin", "Empty Recycle Bin", "\uE74D", ""),
+            new QuickActionSpec("Restart", "Restart PC", "\uE777", ""),
+            new QuickActionSpec("Shutdown", "Shut Down", "\uE7E8", ""),
+            new QuickActionSpec("SignOut", "Sign Out", "\uE77B", "")
+        };
+
+        public static QuickActionSpec Resolve(string token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return null;
+            string t = token.Trim();
+            int pipe = t.IndexOf('|');
+            if (pipe >= 0)
+            {
+                string label = t.Substring(0, pipe).Trim();
+                string cmd = t.Substring(pipe + 1).Trim();
+                if (string.IsNullOrEmpty(cmd)) return null;
+                if (string.IsNullOrEmpty(label)) label = cmd;
+                return new QuickActionSpec(t, label, "\uE756", cmd);
+            }
+            for (int i = 0; i < Builtins.Length; i++)
+            {
+                if (string.Equals(Builtins[i].Id, t, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Builtins[i].Label, t, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Builtins[i];
+                }
+            }
+            string shortLabel = System.IO.Path.GetFileNameWithoutExtension(t);
+            if (string.IsNullOrEmpty(shortLabel)) shortLabel = t;
+            return new QuickActionSpec(t, shortLabel, "\uE71D", t);
+        }
+
+        public static void Execute(QuickActionSpec spec)
+        {
+            if (spec == null) return;
+            string id = spec.Id ?? "";
+            try
+            {
+                if (string.Equals(id, "Lock", StringComparison.OrdinalIgnoreCase))
+                {
+                    Native.LockWorkStation();
+                }
+                else if (string.Equals(id, "DisplayOff", StringComparison.OrdinalIgnoreCase))
+                {
+                    Native.PostMessage(Native.HWND_BROADCAST, Native.WM_SYSCOMMAND, new IntPtr(Native.SC_MONITORPOWER), new IntPtr(2));
+                }
+                else if (string.Equals(id, "Sleep", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!Native.SetSuspendState(false, false, false))
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = "rundll32.exe", Arguments = "powrprof.dll,SetSuspendState 0,1,0", UseShellExecute = true });
+                    }
+                }
+                else if (string.Equals(id, "EmptyRecycleBin", StringComparison.OrdinalIgnoreCase))
+                {
+                    Native.SHEmptyRecycleBin(IntPtr.Zero, null, 0);
+                }
+                else if (string.Equals(id, "Restart", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (MessageBox.Show("Restart Windows now?", "Confirm Restart", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = "shutdown.exe", Arguments = "/r /t 0", UseShellExecute = true });
+                    }
+                }
+                else if (string.Equals(id, "Shutdown", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (MessageBox.Show("Shut down Windows now?", "Confirm Shut Down", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = "shutdown.exe", Arguments = "/s /t 0", UseShellExecute = true });
+                    }
+                }
+                else if (string.Equals(id, "SignOut", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (MessageBox.Show("Sign out of your Windows session now?", "Confirm Sign Out", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = "shutdown.exe", Arguments = "/l", UseShellExecute = true });
+                    }
+                }
+                else if (!string.IsNullOrEmpty(spec.Command))
+                {
+                    SystemProviders.LaunchTarget(spec.Command);
+                }
+            }
+            catch { }
+        }
+    }
+
+    internal static class UpdateManager
+    {
+        public const string VersionUrl = "https://raw.githubusercontent.com/ilickft/windows-tweaks/main/VERSION";
+        public const string UpdateScriptUrl = "https://raw.githubusercontent.com/ilickft/windows-tweaks/main/update.ps1";
+        public static volatile string CachedLatestVersion;
+        public static volatile bool CachedUpdateAvailable;
+
+        public static bool TryCheckLatest(out string latestVersion, out bool updateAvailable, out string error)
+        {
+            latestVersion = "";
+            updateAvailable = false;
+            error = "";
+            try
+            {
+                try { System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)3072 | System.Net.SecurityProtocolType.Tls; } catch { }
+                using (System.Net.WebClient wc = new System.Net.WebClient())
+                {
+                    wc.Headers.Add("User-Agent", "windows-tweaks-launcher/" + LauncherConfig.AppVersion);
+                    string raw = wc.DownloadString(VersionUrl + "?cb=" + DateTime.UtcNow.Ticks).Trim();
+                    string clean = raw.TrimStart('v', 'V');
+                    Version remoteV = new Version(clean);
+                    Version localV = new Version(LauncherConfig.AppVersion);
+                    latestVersion = clean;
+                    updateAvailable = remoteV > localV;
+                    CachedLatestVersion = clean;
+                    CachedUpdateAvailable = updateAvailable;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public static string NormalizeTarget(string target)
+        {
+            if (string.Equals(target, "launcher", StringComparison.OrdinalIgnoreCase)) return "launcher";
+            if (string.Equals(target, "shortcuts", StringComparison.OrdinalIgnoreCase)) return "shortcuts";
+            if (string.Equals(target, "workspace", StringComparison.OrdinalIgnoreCase)) return "workspace";
+            return "all";
+        }
+
+        public static string FindLocalUpdateScript()
+        {
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string parent = System.IO.Path.GetFullPath(System.IO.Path.Combine(baseDir, ".."));
+                string[] candidates = new string[]
+                {
+                    System.IO.Path.Combine(baseDir, "update.ps1"),
+                    System.IO.Path.Combine(System.IO.Path.Combine(parent, "scripts"), "update.ps1"),
+                    System.IO.Path.Combine(parent, "update.ps1"),
+                    System.IO.Path.Combine(System.IO.Path.GetFullPath(System.IO.Path.Combine(parent, "..")), "update.ps1")
+                };
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    if (File.Exists(candidates[i])) return candidates[i];
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static void LaunchUpdater(string target)
+        {
+            string t = NormalizeTarget(target);
+            string localUpd = FindLocalUpdateScript();
+            string inner;
+            if (!string.IsNullOrEmpty(localUpd))
+            {
+                inner = "& '" + localUpd.Replace("'", "''") + "' -Tweak " + t;
+            }
+            else
+            {
+                inner = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " +
+                        "$c = (Invoke-WebRequest -Uri '" + UpdateScriptUrl + "' -UseBasicParsing).Content; " +
+                        "& ([scriptblock]::Create($c)) -Tweak " + t;
+            }
+            string psCmd = inner + "; Write-Host ''; Read-Host 'Press Enter to close'";
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + psCmd.Replace("\"", "\\\"") + "\"",
+                UseShellExecute = true
+            });
+        }
+    }
+
     internal sealed class WidgetPanelHost
     {
         private readonly Border _container;
@@ -2200,10 +2787,20 @@ namespace WindowsTweaks.Launcher
             else if (_kind == "QuickActions")
             {
                 AddHeader("Quick Actions", "\uE713");
-                AddQuickBtn("Lock PC", "\uE72E", delegate { closeLauncher(); Native.LockWorkStation(); });
-                AddQuickBtn("Turn Off Display", "\uE7F4", delegate { closeLauncher(); Native.PostMessage(Native.HWND_BROADCAST, Native.WM_SYSCOMMAND, new IntPtr(Native.SC_MONITORPOWER), new IntPtr(2)); });
-                AddQuickBtn("Task Manager", "\uE9D9", delegate { closeLauncher(); SafeStart("taskmgr.exe", ""); });
-                AddQuickBtn("Windows Settings", "\uE713", delegate { closeLauncher(); SafeStart("ms-settings:", ""); });
+                List<string> actions = cfg.QuickActions != null && cfg.QuickActions.Count > 0
+                    ? cfg.QuickActions
+                    : new List<string> { "Lock", "DisplayOff", "TaskManager", "Settings" };
+                for (int i = 0; i < actions.Count; i++)
+                {
+                    QuickActionSpec spec = QuickActionCatalog.Resolve(actions[i]);
+                    if (spec == null) continue;
+                    QuickActionSpec captured = spec;
+                    AddQuickBtn(captured.Label, captured.Glyph, delegate
+                    {
+                        closeLauncher();
+                        QuickActionCatalog.Execute(captured);
+                    });
+                }
             }
             else if (_kind == "PinnedApps")
             {
@@ -2338,7 +2935,7 @@ namespace WindowsTweaks.Launcher
             if (string.IsNullOrWhiteSpace(appTarget)) return;
             string label = System.IO.Path.GetFileNameWithoutExtension(appTarget);
             if (string.IsNullOrEmpty(label)) label = appTarget;
-            AddQuickBtn(label, "\uE71D", delegate { closeLauncher(); SafeStart(appTarget, ""); });
+            AddQuickBtn(label, "\uE71D", delegate { closeLauncher(); SystemProviders.LaunchTarget(appTarget); });
         }
 
         private void AddQuickBtn(string text, string glyph, Action onClick)
@@ -2814,6 +3411,8 @@ namespace WindowsTweaks.Launcher
         private CheckBox _startupChk;
         private CheckBox _disableNativeHostsChk;
         private CheckBox _gpuChk;
+        private CheckBox _taskbarRowChk;
+        private CheckBox _autoUpdateChk;
         private ComboBox _posCombo;
         private ComboBox _backdropCombo;
         private StackPanel _customBasePanel;
@@ -2828,8 +3427,13 @@ namespace WindowsTweaks.Launcher
         private Slider _reflectionSlider;
         private ComboBox _leftWidgetCombo;
         private ComboBox _rightWidgetCombo;
+        private TextBox _quickActionsBox;
+        private readonly Dictionary<string, CheckBox> _quickActionChecks = new Dictionary<string, CheckBox>(StringComparer.OrdinalIgnoreCase);
+        private bool _suppressQuickSync;
         private TextBox _pinnedBox;
         private TextBox _noteBox;
+        private ComboBox _updateTargetCombo;
+        private TextBlock _updateStatusTxt;
         private bool _suppressSync;
         private bool _saved;
 
@@ -2900,8 +3504,12 @@ namespace WindowsTweaks.Launcher
             _shellChk = AddToggleCard(stack, "Shell command prefix (> cmd)", "Run PowerShell commands directly using '>' prefix.", _cfg.EnableShellPrefix);
             _webChk = AddToggleCard(stack, "Web search prefix (? query)", "Search the web in your default browser using '?' prefix.", _cfg.EnableWebSearchPrefix);
             _settingsSearchChk = AddToggleCard(stack, "Browse Windows Settings in search", "Show matching Windows Settings pages (e.g. wifi, display, bluetooth, updates) directly in results.", _cfg.EnableSettingsSearch);
+            _taskbarRowChk = AddToggleCard(stack, "Show pinned taskbar apps bar above search", "Displays your pinned Windows 11 taskbar apps as a horizontal strip above the search bar.", _cfg.ShowTaskbarPinnedRow);
+            _taskbarRowChk.Checked += delegate { if (!_suppressSync) EmitPreview(); };
+            _taskbarRowChk.Unchecked += delegate { if (!_suppressSync) EmitPreview(); };
             _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
             _gpuChk = AddToggleCard(stack, "Prefer dedicated GPU (High performance)", "Sets Windows Graphics High Performance (GpuPreference=2) so DWM & Aero glass shaders render on your discrete GPU.", _cfg.PreferDedicatedGpu);
+            _autoUpdateChk = AddToggleCard(stack, "Check for updates on startup", "Checks GitHub once asynchronously on daemon start (0% idle CPU).", _cfg.AutoCheckUpdates);
             _disableNativeHostsChk = AddToggleCard(stack, "Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Backs up ACLs, kills both, and renames both .exe files to .bak so Windows cannot respawn them; restores on uninstall.", NativeHostsManager.IsDisabled());
             _startupChk.Checked += delegate
             {
@@ -3008,13 +3616,140 @@ namespace WindowsTweaks.Launcher
             wg.Children.Add(rp);
             stack.Children.Add(wg);
 
+            AddSectionLabel(stack, "Custom Quick Actions (for QuickActions widget)");
+            Border qaCard = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 12) };
+            qaCard.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            qaCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+            StackPanel qaStack = new StackPanel();
+            WrapPanel qaWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            _quickActionChecks.Clear();
+            for (int i = 0; i < QuickActionCatalog.Builtins.Length; i++)
+            {
+                QuickActionSpec spc = QuickActionCatalog.Builtins[i];
+                CheckBox chk = new CheckBox
+                {
+                    Content = spc.Label,
+                    Margin = new Thickness(0, 0, 14, 6),
+                    FontSize = 12
+                };
+                chk.SetResourceReference(CheckBox.ForegroundProperty, "TextPrimary");
+                string capturedId = spc.Id;
+                chk.Checked += delegate { if (!_suppressQuickSync) OnQuickCheckChanged(capturedId, true); };
+                chk.Unchecked += delegate { if (!_suppressQuickSync) OnQuickCheckChanged(capturedId, false); };
+                _quickActionChecks[spc.Id] = chk;
+                qaWrap.Children.Add(chk);
+            }
+            qaStack.Children.Add(qaWrap);
+            TextBlock qaHint = new TextBlock { Text = "Tokens or custom 'Label|Command' entries (comma-separated):", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) };
+            qaHint.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            qaStack.Children.Add(qaHint);
+            List<string> initQa = _cfg.QuickActions != null && _cfg.QuickActions.Count > 0
+                ? _cfg.QuickActions
+                : new List<string> { "Lock", "DisplayOff", "TaskManager", "Settings" };
+            _quickActionsBox = new TextBox { Text = string.Join(", ", initQa.ToArray()), Style = WinTheme.CreateTextBoxStyle() };
+            SyncQuickChecksFromText(_quickActionsBox.Text);
+            _quickActionsBox.TextChanged += delegate
+            {
+                if (_suppressQuickSync) return;
+                SyncQuickChecksFromText(_quickActionsBox.Text);
+                if (!_suppressSync) EmitPreview();
+            };
+            qaStack.Children.Add(_quickActionsBox);
+            qaCard.Child = qaStack;
+            stack.Children.Add(qaCard);
+
             AddSectionLabel(stack, "Pinned Apps Widget Items (comma-separated)");
             _pinnedBox = new TextBox { Text = string.Join(", ", _cfg.PinnedApps.ToArray()), Style = WinTheme.CreateTextBoxStyle(), Margin = new Thickness(0, 0, 0, 12) };
             stack.Children.Add(_pinnedBox);
 
             AddSectionLabel(stack, "Notes Widget Text");
-            _noteBox = new TextBox { Text = _cfg.CustomNote ?? "", Style = WinTheme.CreateTextBoxStyle(true), AcceptsReturn = true, Height = 84, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 8) };
+            _noteBox = new TextBox { Text = _cfg.CustomNote ?? "", Style = WinTheme.CreateTextBoxStyle(true), AcceptsReturn = true, Height = 84, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 12) };
             stack.Children.Add(_noteBox);
+
+            AddSectionLabel(stack, "Updates");
+            Border updCard = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8) };
+            updCard.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            updCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+            Grid updGrid = new Grid();
+            updGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            updGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            Grid updTop = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            updTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            updTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            TextBlock verLbl = new TextBlock { Text = "Installed: v" + LauncherConfig.AppVersion, FontSize = 12.5, FontWeight = FontWeights.SemiBold };
+            verLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            Grid.SetColumn(verLbl, 0);
+            string initUpdMsg = !string.IsNullOrEmpty(UpdateManager.CachedLatestVersion)
+                ? (UpdateManager.CachedUpdateAvailable ? "Update available: v" + UpdateManager.CachedLatestVersion : "Up to date (v" + UpdateManager.CachedLatestVersion + ")")
+                : "Check GitHub for newest build";
+            _updateStatusTxt = new TextBlock { Text = initUpdMsg, FontSize = 12 };
+            _updateStatusTxt.SetResourceReference(TextBlock.ForegroundProperty, UpdateManager.CachedUpdateAvailable ? "AccentBrush" : "TextMuted");
+            Grid.SetColumn(_updateStatusTxt, 1);
+            updTop.Children.Add(verLbl);
+            updTop.Children.Add(_updateStatusTxt);
+            Grid.SetRow(updTop, 0);
+            updGrid.Children.Add(updTop);
+
+            Grid updRow = new Grid();
+            updRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            updRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            updRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            updRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            updRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _updateTargetCombo = new ComboBox { Style = WinTheme.CreateComboStyle() };
+            string[] updTargets = new string[] { "all", "launcher", "shortcuts", "workspace" };
+            for (int i = 0; i < updTargets.Length; i++) _updateTargetCombo.Items.Add(updTargets[i]);
+            _updateTargetCombo.SelectedItem = UpdateManager.NormalizeTarget(_cfg.UpdateTarget);
+            Grid.SetColumn(_updateTargetCombo, 0);
+            updRow.Children.Add(_updateTargetCombo);
+
+            Button checkUpdBtn = new Button { Content = "Check", Style = WinTheme.CreateButtonStyle(false), MinWidth = 76 };
+            checkUpdBtn.Click += delegate
+            {
+                _updateStatusTxt.Text = "Checking...";
+                _updateStatusTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string latest, err;
+                    bool avail;
+                    bool ok = UpdateManager.TryCheckLatest(out latest, out avail, out err);
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (!ok)
+                        {
+                            _updateStatusTxt.Text = "Check failed";
+                            _updateStatusTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+                        }
+                        else if (avail)
+                        {
+                            _updateStatusTxt.Text = "Update available: v" + latest;
+                            _updateStatusTxt.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                        }
+                        else
+                        {
+                            _updateStatusTxt.Text = "Up to date (v" + latest + ")";
+                            _updateStatusTxt.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
+                        }
+                    }));
+                });
+            };
+            Grid.SetColumn(checkUpdBtn, 2);
+            updRow.Children.Add(checkUpdBtn);
+
+            Button runUpdBtn = new Button { Content = "Update to Newest", Style = WinTheme.CreateButtonStyle(true), MinWidth = 128 };
+            runUpdBtn.Click += delegate
+            {
+                string tgt = _updateTargetCombo.SelectedItem != null ? _updateTargetCombo.SelectedItem.ToString() : "all";
+                UpdateManager.LaunchUpdater(tgt);
+            };
+            Grid.SetColumn(runUpdBtn, 4);
+            updRow.Children.Add(runUpdBtn);
+            Grid.SetRow(updRow, 1);
+            updGrid.Children.Add(updRow);
+            updCard.Child = updGrid;
+            stack.Children.Add(updCard);
 
             Grid footerGrid = new Grid { Margin = new Thickness(0, 12, 0, 0) };
             footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -3125,6 +3860,70 @@ namespace WindowsTweaks.Launcher
             return copy;
         }
 
+        private void SyncQuickChecksFromText(string text)
+        {
+            _suppressQuickSync = true;
+            try
+            {
+                HashSet<string> active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string[] parts = (text ?? "").Split(',');
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string t = parts[i].Trim();
+                    if (t.Length > 0) active.Add(t);
+                }
+                foreach (KeyValuePair<string, CheckBox> kv in _quickActionChecks)
+                {
+                    QuickActionSpec resolved = QuickActionCatalog.Resolve(kv.Key);
+                    bool hit = active.Contains(kv.Key) || (resolved != null && active.Contains(resolved.Label));
+                    kv.Value.IsChecked = hit;
+                }
+            }
+            finally
+            {
+                _suppressQuickSync = false;
+            }
+        }
+
+        private void OnQuickCheckChanged(string id, bool add)
+        {
+            _suppressQuickSync = true;
+            try
+            {
+                List<string> list = new List<string>();
+                string[] parts = (_quickActionsBox.Text ?? "").Split(',');
+                QuickActionSpec resolvedTarget = QuickActionCatalog.Resolve(id);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string t = parts[i].Trim();
+                    if (t.Length == 0) continue;
+                    bool matches = string.Equals(t, id, StringComparison.OrdinalIgnoreCase)
+                                || (resolvedTarget != null && string.Equals(t, resolvedTarget.Label, StringComparison.OrdinalIgnoreCase));
+                    if (!matches) list.Add(t);
+                    else if (add && !list.Contains(id)) list.Add(t);
+                }
+                if (add)
+                {
+                    bool already = false;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (string.Equals(list[i], id, StringComparison.OrdinalIgnoreCase)
+                            || (resolvedTarget != null && string.Equals(list[i], resolvedTarget.Label, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            already = true; break;
+                        }
+                    }
+                    if (!already) list.Add(id);
+                }
+                _quickActionsBox.Text = string.Join(", ", list.ToArray());
+            }
+            finally
+            {
+                _suppressQuickSync = false;
+            }
+            if (!_suppressSync) EmitPreview();
+        }
+
         private void ApplyFormToConfig(LauncherConfig target)
         {
             target.ReplaceStartMenu = _replaceStartChk.IsChecked == true;
@@ -3136,6 +3935,11 @@ namespace WindowsTweaks.Launcher
             target.EnableShellPrefix = _shellChk.IsChecked == true;
             target.EnableWebSearchPrefix = _webChk.IsChecked == true;
             target.EnableSettingsSearch = _settingsSearchChk.IsChecked == true;
+            target.ShowTaskbarPinnedRow = _taskbarRowChk != null && _taskbarRowChk.IsChecked == true;
+            target.AutoCheckUpdates = _autoUpdateChk != null && _autoUpdateChk.IsChecked == true;
+            target.UpdateTarget = _updateTargetCombo != null && _updateTargetCombo.SelectedItem != null
+                ? UpdateManager.NormalizeTarget(_updateTargetCombo.SelectedItem.ToString())
+                : "all";
             target.Position = _posCombo.SelectedItem != null ? _posCombo.SelectedItem.ToString() : "Top";
             target.BackdropStyle = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "AeroGlass";
             target.CustomBackdropBase = _customBaseCombo.SelectedItem != null
@@ -3148,6 +3952,14 @@ namespace WindowsTweaks.Launcher
             target.LeftWidget = _leftWidgetCombo.SelectedItem != null ? _leftWidgetCombo.SelectedItem.ToString() : "None";
             target.RightWidget = _rightWidgetCombo.SelectedItem != null ? _rightWidgetCombo.SelectedItem.ToString() : "None";
             target.CustomNote = _noteBox.Text ?? "";
+
+            target.QuickActions.Clear();
+            string[] qaParts = (_quickActionsBox != null ? (_quickActionsBox.Text ?? "") : "").Split(',');
+            for (int i = 0; i < qaParts.Length; i++)
+            {
+                string t = qaParts[i].Trim();
+                if (t.Length > 0) target.QuickActions.Add(t);
+            }
 
             target.PinnedApps.Clear();
             string[] parts = (_pinnedBox.Text ?? "").Split(',');
@@ -3317,6 +4129,9 @@ namespace WindowsTweaks.Launcher
         private Border _mainFrame;
         private Border _aeroStreakBorder;
         private Border _aeroRimBorder;
+        private Border _taskbarRowBorder;
+        private StackPanel _taskbarStrip;
+        private string _lastTaskbarSignature = "";
         private Border _leftDivider;
         private Border _rightDivider;
         private TextBox _searchBox;
@@ -3501,6 +4316,28 @@ namespace WindowsTweaks.Launcher
             StackPanel mainStack = new StackPanel();
             mainCard.Child = mainStack;
 
+            // Pinned Windows Taskbar Apps Horizontal Row (above search bar)
+            _taskbarRowBorder = new Border
+            {
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(12, 7, 12, 7),
+                Visibility = Visibility.Collapsed
+            };
+            _taskbarRowBorder.SetResourceReference(Border.BorderBrushProperty, "DividerBrush");
+            ScrollViewer tbScroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            _taskbarStrip = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            tbScroll.Content = _taskbarStrip;
+            _taskbarRowBorder.Child = tbScroll;
+            mainStack.Children.Add(_taskbarRowBorder);
+
             // COSMIC-style Top Search Bar
             Grid searchRow = new Grid { Margin = new Thickness(14, 10, 10, 10) };
             searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -3643,6 +4480,82 @@ namespace WindowsTweaks.Launcher
             _rightWidget.Configure(active.RightWidget, active, HideLauncher, OnNoteEdited);
             if (_leftDivider != null) _leftDivider.Visibility = _leftWidget.View.Visibility;
             if (_rightDivider != null) _rightDivider.Visibility = _rightWidget.View.Visibility;
+            RefreshTaskbarPinnedRow();
+        }
+
+        private void RefreshTaskbarPinnedRow()
+        {
+            if (_taskbarRowBorder == null || _taskbarStrip == null) return;
+            LauncherConfig active = EffectiveConfig;
+            if (!active.ShowTaskbarPinnedRow)
+            {
+                _taskbarRowBorder.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            List<LauncherItem> pinned = SystemProviders.GetTaskbarPinnedApps();
+            if (pinned.Count == 0)
+            {
+                _taskbarRowBorder.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            StringBuilder sig = new StringBuilder();
+            for (int i = 0; i < pinned.Count; i++)
+            {
+                if (i > 0) sig.Append('|');
+                sig.Append(pinned[i].Target);
+            }
+            string sigStr = sig.ToString();
+            if (!string.Equals(_lastTaskbarSignature, sigStr, StringComparison.Ordinal))
+            {
+                _taskbarStrip.Children.Clear();
+                for (int i = 0; i < pinned.Count; i++)
+                {
+                    LauncherItem it = pinned[i];
+                    Button btn = new Button
+                    {
+                        Style = WinTheme.CreateTaskbarPillStyle(),
+                        Padding = new Thickness(7, 5, 7, 5),
+                        Margin = new Thickness(0, 0, 5, 0),
+                        ToolTip = it.Title,
+                        Focusable = false,
+                        IsTabStop = false
+                    };
+                    if (it.IconImage != null)
+                    {
+                        System.Windows.Controls.Image img = new System.Windows.Controls.Image
+                        {
+                            Source = it.IconImage,
+                            Width = 20,
+                            Height = 20,
+                            Stretch = Stretch.Uniform
+                        };
+                        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                        btn.Content = img;
+                    }
+                    else
+                    {
+                        TextBlock g = new TextBlock
+                        {
+                            Text = it.FallbackGlyph,
+                            FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                            FontSize = 16
+                        };
+                        g.SetResourceReference(TextBlock.ForegroundProperty, "LauncherIconBrush");
+                        btn.Content = g;
+                    }
+                    string targetCopy = it.Target;
+                    btn.Click += delegate
+                    {
+                        HideLauncher();
+                        SystemProviders.LaunchTarget(targetCopy);
+                    };
+                    _taskbarStrip.Children.Add(btn);
+                }
+                _lastTaskbarSignature = sigStr;
+            }
+            _taskbarRowBorder.Visibility = Visibility.Visible;
         }
 
         private void OnNoteEdited(string text, bool flushNow)
@@ -4279,6 +5192,13 @@ namespace WindowsTweaks.Launcher
                 Thread idxThread = new Thread(delegate()
                 {
                     SystemProviders.GetInstalledApps(true);
+                    SystemProviders.GetTaskbarPinnedApps();
+                    if (earlyCfg.AutoCheckUpdates)
+                    {
+                        string lVer, err;
+                        bool avail;
+                        UpdateManager.TryCheckLatest(out lVer, out avail, out err);
+                    }
                     Native.TrimWorkingSet();
                 });
                 idxThread.IsBackground = true;
@@ -4528,6 +5448,25 @@ namespace WindowsTweaks.Launcher
                 catch (UnauthorizedAccessException) { return 5; }
                 catch (System.Security.SecurityException) { return 5; }
                 catch { return 1; }
+            }
+            if (cmd == "--check-update")
+            {
+                if (!Console.IsOutputRedirected) Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
+                string latest, err;
+                bool avail;
+                if (!UpdateManager.TryCheckLatest(out latest, out avail, out err))
+                {
+                    Console.WriteLine("Update check failed: " + err);
+                    return 1;
+                }
+                Console.WriteLine(string.Format("current={0};newest={1};updateAvailable={2}", LauncherConfig.AppVersion, latest, avail));
+                return avail ? 10 : 0;
+            }
+            if (cmd == "--update")
+            {
+                string tgt = args.Length > 1 ? UpdateManager.NormalizeTarget(args[1]) : "all";
+                UpdateManager.LaunchUpdater(tgt);
+                return 0;
             }
             if (cmd == "--status")
             {

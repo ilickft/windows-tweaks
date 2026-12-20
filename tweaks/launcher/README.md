@@ -10,13 +10,14 @@ Replaces the Windows Start Menu solo `Win`-key tap with a fast **Pop!_OS COSMIC-
   - `=` or math expression (e.g. `= 128 * 16` or `2+2*5`) → inline calculator (`Enter` / `Ctrl+1` copies result)
   - `>` prefix (e.g. `> ipconfig`) → runs command in PowerShell
   - `?` prefix (e.g. `? cosmic desktop`) → opens web search in default browser
+- **Horizontal Pinned Taskbar Row:** Displays your pinned Windows 11 taskbar apps in a compact horizontal strip above the search bar (enabled by default; toggleable in Settings with live preview).
 - **Optional Left / Right Widgets (Off by default):** Enable optional side panels independently in **Launcher Settings** (`None` by default):
   - `Clock` (time & date, updates only while launcher is open)
   - `SystemStats` (live CPU % and RAM usage, sampled only while open)
-  - `QuickActions` (Lock PC, Turn Off Display, Task Manager, Windows Settings)
+  - `QuickActions` (**Customizable** built-in actions — Lock, DisplayOff, Sleep, TaskManager, Settings, Terminal, Explorer, Screenshot, ControlPanel, RunDialog, EmptyRecycleBin, Restart, Shutdown, SignOut — plus custom `Label|Command` entries)
   - `PinnedApps` (customizable quick-launch buttons)
   - `Note` (editable persistent scratchpad saved to `launcher.json` across restarts)
-- **Dynamic Windows 11 Glass Blur & Custom Transparency:** Defaults to pure DWM Glass Blur (`SetWindowCompositionAttribute`, configurable between `GlassBlur`, `FrostedAcrylic`, `Mica`, and `Solid`) with custom **Blur (`0–100%`)**, **Intensity (`0–100%`)**, and **Opacity (`10–100%`)** sliders in Settings, rounded corners, dynamic Windows Light/Dark mode (`AppsUseLightTheme`), and Windows Accent color.
+- **Aero Crystal Glass Blur, Live Preview & Dedicated GPU:** Features DWMBlurGlass-inspired `AeroGlass` (diagonal reflection sheen + crystal rim), `GlassBlur`, `FrostedAcrylic`, `Mica`, `Solid`, and auto-switching `Custom` presets with live unapplied **Preview**, rounded corners, dynamic Light/Dark mode, **Check for updates** toggle & CLI selection, and optional Windows High-Performance GPU preference (`GpuPreference=2;`).
 
 ## Shortcuts While Launcher Is Open
 
@@ -39,6 +40,7 @@ launcher start -Elevated # Start elevated (Win-key replacement works over Admin 
 launcher stop            # Stop background daemon
 launcher restart         # Rebuild if source changed and restart
 launcher status          # Show PID, RAM, CPU, and active widget settings
+launcher update          # Update launcher to newest GitHub version
 launcher install [-Elevated] # Auto-start hidden at Windows logon (prompts to disable SearchHost & StartMenuExperienceHost as Admin)
 launcher uninstall           # Remove auto-start, restore SearchHost & StartMenuExperienceHost if disabled (Admin), & stop
 launcher disable-hosts       # Save ACLs, kill & rename SearchHost.exe / StartMenuExperienceHost.exe to .bak (Admin)

@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('start', 'stop', 'restart', 'status', 'build', 'reload', 'toggle', 'settings', 'install', 'uninstall', 'disable-hosts', 'enable-hosts', 'config', 'help', '')]
+    [ValidateSet('start', 'stop', 'restart', 'status', 'build', 'reload', 'toggle', 'settings', 'install', 'uninstall', 'disable-hosts', 'enable-hosts', 'update', 'config', 'help', '')]
     [string]$Action = '',
 
     [switch]$Elevated,
@@ -326,6 +326,7 @@ Commands:
   launcher disable-hosts      Save ACLs, kill & rename SearchHost/StartMenuExperienceHost to .bak (Admin)
   launcher enable-hosts       Rename .bak back & restore original ACLs + TrustedInstaller owner (Admin)
   launcher config             Print launcher.json path
+  launcher update             Update launcher to newest GitHub version
 "@
 }
 
@@ -380,5 +381,14 @@ switch ($Action.ToLowerInvariant()) {
         }
     }
     'config' { Write-Host "Config path: $ConfigPath" -ForegroundColor Cyan }
+    'update' {
+        $upd = Join-Path $ScriptDir 'update.ps1'
+        if (Test-Path -LiteralPath $upd) { & $upd -Tweak launcher -Dir $RootDir -Elevated:$Elevated }
+        else {
+            try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+            $uCode = (Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ilickft/windows-tweaks/main/update.ps1' -UseBasicParsing -TimeoutSec 30).Content
+            & ([scriptblock]::Create($uCode)) -Tweak launcher -Dir $RootDir -Elevated:$Elevated
+        }
+    }
     'help' { Show-Help }
 }

@@ -15,7 +15,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'switch', 'move', 'config', 'help', '')]
+    [ValidateSet('start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'switch', 'move', 'update', 'config', 'help', '')]
     [string]$Action = '',
 
     [Parameter(Position = 1)]
@@ -242,6 +242,7 @@ Commands:
   .\scripts\workspace.ps1 switch <1-9>          Switch via CLI
   .\scripts\workspace.ps1 move <1-9>            Move active window via CLI
   .\scripts\workspace.ps1 config                Display config\workspace.ini
+  .\scripts\workspace.ps1 update                Update workspace to newest GitHub version
 "@
 }
 
@@ -287,6 +288,15 @@ switch ($Action.ToLowerInvariant()) {
     'config' {
         Write-Host "Config path: $ConfigPath" -ForegroundColor Cyan
         if (Test-Path -LiteralPath $ConfigPath) { Get-Content -LiteralPath $ConfigPath }
+    }
+    'update' {
+        $upd = Join-Path $ScriptDir 'update.ps1'
+        if (Test-Path -LiteralPath $upd) { & $upd -Tweak workspace -Dir $RootDir -Elevated:$Elevated }
+        else {
+            try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+            $uCode = (Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ilickft/windows-tweaks/main/update.ps1' -UseBasicParsing -TimeoutSec 30).Content
+            & ([scriptblock]::Create($uCode)) -Tweak workspace -Dir $RootDir -Elevated:$Elevated
+        }
     }
     'help' { Show-Help }
 }

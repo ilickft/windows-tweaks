@@ -3,6 +3,15 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.8.0 — Horizontal Taskbar Pinned Strip, Custom Quick Actions & One-Line Repo Updater
+
+### Added
+- **Horizontal Pinned Taskbar Bar Above Search (`launcher`)**: Automatically reads your pinned Windows 11 taskbar apps in exact order (`.lnk` desktop apps and UWP/MSIX Store apps via `Taskband\Favorites` PIDLs + `IShellItemImageFactory`) and renders a clean horizontal icon bar above the search input (enabled by default; toggleable via `Show pinned taskbar apps bar above search` with live preview).
+- **Customizable Quick Actions (`launcher`)**: Added built-in Quick Action checkboxes (`Lock`, `DisplayOff`, `Sleep`, `TaskManager`, `Settings`, `Terminal`, `Explorer`, `Screenshot`, `ControlPanel`, `RunDialog`, `EmptyRecycleBin`, `Restart`, `Shutdown`, `SignOut`) plus custom `Label|Command` entries (`quickActions` in `launcher.json`) with live sidebar preview in the `QuickActions` widget.
+- **Simple Repo Updater, CLI Selection & Settings Update Toggle**:
+  - Added [update.ps1](update.ps1) at the repository root (`irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/update.ps1 | iex`) supporting CLI component selection (`-Tweak all|launcher|shortcuts|workspace`, `-Select` interactive picker, `-Check`), plus `windows-tweaks` CLI command (`install.ps1` -> `bin\windows-tweaks.cmd`) and `launcher update` / `shortcuts update` / `workspace update`.
+  - Added **Updates** section + **Check for updates on startup** toggle (`autoCheckUpdates`, async `0%` idle CPU check) and target dropdown in `LauncherSettingsWindow`, alongside `launcher.exe --check-update` and `--update`.
+
 ## v1.7.0 — DWMBlurGlass-Style Aero Crystal Glass & Dedicated GPU Preference
 
 ### Added

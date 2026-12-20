@@ -105,15 +105,18 @@ See [tweaks/workspace/README.md](tweaks/workspace/README.md) for full configurat
 ### `launcher` — COSMIC-Style Start Menu Launcher
 
 - **`Win` key tap** — Opens or closes the floating COSMIC Launcher (`Win + E`, `Win + 1..9`, etc. continue to work normally)
+- **Horizontal Pinned Taskbar Bar** — Shows your pinned Windows 11 taskbar apps in a top horizontal strip above the search bar (enabled by default; toggleable in Settings)
 - **`Ctrl + 1..9`** — Focus/restore result `#1..#9` (shows open & **minimized** windows first when the search bar is empty)
 - **`=math` / `>cmd` / `?query`** — Inline calculator, PowerShell runner, or default-browser web search
-- **Optional Left & Right Widgets** — Off by default (`None`); enable `Clock`, `SystemStats`, `QuickActions`, `PinnedApps`, or `Note` on either side in `launcher settings`
+- **Optional Left & Right Widgets** — Off by default (`None`); enable `Clock`, `SystemStats`, customizable `QuickActions`, `PinnedApps`, or `Note` on either side in `launcher settings`
+- **Aero Crystal Glass & Dedicated GPU** — DWMBlurGlass-inspired `AeroGlass`, `GlassBlur`, `FrostedAcrylic`, `Mica`, `Solid`, and `Custom` presets with live Preview + optional High Performance GPU preference (`GpuPreference=2;`)
 
 ```powershell
 launcher                  # Start background launcher daemon
 launcher settings         # Open Windows 11 Settings-style configuration GUI
 launcher toggle           # Toggle launcher overlay from CLI
 launcher status           # Show PID, CPU, RAM, and widget configuration
+launcher update           # Update launcher to newest GitHub version
 launcher uninstall        # Remove logon startup and restore Windows Start Menu
 ```
 
@@ -131,6 +134,28 @@ See [tweaks/workspace/README.md](tweaks/workspace/README.md), [tweaks/shortcuts/
 workspace uninstall
 shortcuts uninstall
 launcher uninstall
+```
+
+---
+
+## Update to Newest
+
+Update everything or pick a specific tweak to update while preserving existing configs:
+
+```powershell
+# One-line update from anywhere (updates installed tweaks to newest)
+irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/update.ps1 | iex
+
+# Installed CLI updater command (added to user PATH)
+windows-tweaks                 # Update all / installed tweaks to newest
+windows-tweaks launcher        # Update only launcher
+windows-tweaks -Select         # Interactive CLI selection
+windows-tweaks -Check          # Check newest version without modifying files
+
+# Or update a single tweak directly
+launcher update
+shortcuts update
+workspace update
 ```
 
 ---

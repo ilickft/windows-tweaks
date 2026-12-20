@@ -17,7 +17,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('gui', 'start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'config', 'help', '')]
+    [ValidateSet('gui', 'start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'update', 'config', 'help', '')]
     [string]$Action = '',
 
     [switch]$Elevated
@@ -267,6 +267,7 @@ Commands:
   shortcuts install [-Elevated]
   shortcuts uninstall
   shortcuts config          Print shortcuts.json path
+  shortcuts update          Update shortcuts to newest GitHub version
 "@
 }
 
@@ -291,5 +292,14 @@ switch ($Action.ToLowerInvariant()) {
     'install' { Install-Startup; Start-Daemon }
     'uninstall' { Uninstall-Startup }
     'config' { Write-Host "Config path: $ConfigPath" -ForegroundColor Cyan }
+    'update' {
+        $upd = Join-Path $ScriptDir 'update.ps1'
+        if (Test-Path -LiteralPath $upd) { & $upd -Tweak shortcuts -Dir $RootDir -Elevated:$Elevated }
+        else {
+            try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+            $uCode = (Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/ilickft/windows-tweaks/main/update.ps1' -UseBasicParsing -TimeoutSec 30).Content
+            & ([scriptblock]::Create($uCode)) -Tweak shortcuts -Dir $RootDir -Elevated:$Elevated
+        }
+    }
     'help' { Show-Help }
 }
