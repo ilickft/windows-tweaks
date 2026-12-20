@@ -6,7 +6,7 @@ Replaces the Windows Start Menu solo `Win`-key tap with a fast **Pop!_OS COSMIC-
 
 - **Replaces Start Menu (`Win` solo tap) at 0% idle CPU:** A dedicated `WH_KEYBOARD_LL` hook thread sleeps in `GetMessage()`, while the hidden WPF overlay runs zero background timers when closed.
 - **Open & Minimized Windows (`Ctrl + 1..9`):** With an empty search bar, displays currently open windows — **including minimized windows** and windows on other Virtual Desktops — numbered `Ctrl+1` through `Ctrl+9`. Pressing `Ctrl+1..9` unminimizes, switches Virtual Desktop if needed, and focuses the window immediately.
-- **Fast Unified Search:** Searches open windows and all installed apps (`shell:AppsFolder` — Win32 + Microsoft Store/UWP), plus:
+- **Fast Unified Search:** Searches open windows, **Windows Settings pages** (e.g. `wifi`, `bluetooth`, `display`, `sound`, `dark mode`, `windows update`, `startup`, `device manager`), and all installed apps (`shell:AppsFolder` — Win32 + Microsoft Store/UWP), plus:
   - `=` or math expression (e.g. `= 128 * 16` or `2+2*5`) → inline calculator (`Enter` / `Ctrl+1` copies result)
   - `>` prefix (e.g. `> ipconfig`) → runs command in PowerShell
   - `?` prefix (e.g. `? cosmic desktop`) → opens web search in default browser
@@ -16,7 +16,7 @@ Replaces the Windows Start Menu solo `Win`-key tap with a fast **Pop!_OS COSMIC-
   - `QuickActions` (Lock PC, Turn Off Display, Task Manager, Windows Settings)
   - `PinnedApps` (customizable quick-launch buttons)
   - `Note` (editable persistent scratchpad saved to `launcher.json` across restarts)
-- **Dynamic Windows 11 Theming:** Uses Windows 11 Acrylic/Mica backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`), rounded corners, Windows Light/Dark mode (`AppsUseLightTheme`), and Windows Accent color with live `UserPreferenceChanged` updates.
+- **Dynamic Windows 11 Glass Blur & Custom Transparency:** Defaults to pure DWM Glass Blur (`SetWindowCompositionAttribute`, configurable between `GlassBlur`, `FrostedAcrylic`, `Mica`, and `Solid`) with custom **Blur (`0–100%`)**, **Intensity (`0–100%`)**, and **Opacity (`10–100%`)** sliders in Settings, rounded corners, dynamic Windows Light/Dark mode (`AppsUseLightTheme`), and Windows Accent color.
 
 ## Shortcuts While Launcher Is Open
 

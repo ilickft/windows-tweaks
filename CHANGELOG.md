@@ -3,6 +3,15 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.5.0 — Custom Glass Blur, Blur Drop Fix & Direct Windows Settings Search
+
+### Added
+- **Glass Blur Backdrop & Appearance Sliders (`launcher`)**: Replaced default Acrylic with clean Windows DWM **Glass Blur** (`BackdropStyle`: `GlassBlur`, `FrostedAcrylic`, `Mica`, `Solid`) and added live-configurable **Blur (`0–100%`)**, **Intensity (`0–100%`)**, and **Opacity (`10–100%`)** sliders in `LauncherSettingsWindow` — respecting dynamic Windows Light/Dark themes.
+- **Direct Windows Settings Search**: Browse 50+ built-in Windows 11 Settings pages (`ms-settings:...`, e.g. `wifi`, `bluetooth`, `display`, `sound`, `dark mode`, `update`, `startup apps`, `about`) and classic tools (`devmgmt.msc`, `services.msc`, `ncpa.cpl`, `Environment Variables`) directly from the launcher search bar.
+
+### Fixed
+- **Prevented blur resetting to flat gray on reopen**: Switched to a unified borderless glass container (no gray outer margin gaps) and re-applied DWM composition + `Render`-priority visual invalidation inside `ShowLauncher()` and `Activated`, so Glass Blur appears immediately on open without needing to type in the search bar first.
+
 ## v1.4.1 — Dynamic SystemApps Host Path Discovery
 
 ### Changed

@@ -123,6 +123,23 @@ namespace WindowsTweaks.Launcher
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        public struct ACCENTPOLICY
+        {
+            public int AccentState;
+            public uint AccentFlags;
+            public uint GradientColor;
+            public int AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINDOWCOMPOSITIONATTRIBDATA
+        {
+            public int Attribute;
+            public IntPtr Data;
+            public int SizeOfData;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         public struct MARGINS
         {
             public int L, R, T, B;
@@ -346,6 +363,38 @@ namespace WindowsTweaks.Launcher
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
+        [DllImport("user32.dll")]
+        public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
+
+        public static void SetAccentPolicy(IntPtr hwnd, int accentState, uint accentFlags, uint gradientColor)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            ACCENTPOLICY policy = new ACCENTPOLICY
+            {
+                AccentState = accentState,
+                AccentFlags = accentFlags,
+                GradientColor = gradientColor,
+                AnimationId = 0
+            };
+            int size = Marshal.SizeOf(typeof(ACCENTPOLICY));
+            IntPtr ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(policy, ptr, false);
+                WINDOWCOMPOSITIONATTRIBDATA data = new WINDOWCOMPOSITIONATTRIBDATA
+                {
+                    Attribute = 19 /* WCA_ACCENT_POLICY */,
+                    SizeOfData = size,
+                    Data = ptr
+                };
+                SetWindowCompositionAttribute(hwnd, ref data);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
 
         public static void StripCaptionButtons(IntPtr hwnd)
         {
@@ -618,7 +667,12 @@ namespace WindowsTweaks.Launcher
         public bool EnableCalculator = true;
         public bool EnableShellPrefix = true;
         public bool EnableWebSearchPrefix = true;
+        public bool EnableSettingsSearch = true;
         public bool AnimateDesktopSwitch = true;
+        public string BackdropStyle = "GlassBlur"; // GlassBlur | FrostedAcrylic | Mica | Solid
+        public int GlassBlur = 70;                 // 0..100
+        public int GlassIntensity = 55;            // 0..100
+        public int GlassOpacity = 72;              // 10..100
 
         public static string DefaultConfigPath()
         {
@@ -680,7 +734,12 @@ namespace WindowsTweaks.Launcher
             AppendBool(sb, "enableCalculator", cfg.EnableCalculator, true);
             AppendBool(sb, "enableShellPrefix", cfg.EnableShellPrefix, true);
             AppendBool(sb, "enableWebSearchPrefix", cfg.EnableWebSearchPrefix, true);
+            AppendBool(sb, "enableSettingsSearch", cfg.EnableSettingsSearch, true);
             AppendBool(sb, "animateDesktopSwitch", cfg.AnimateDesktopSwitch, true);
+            AppendStr(sb, "backdropStyle", cfg.BackdropStyle, true);
+            AppendInt(sb, "glassBlur", cfg.GlassBlur, true);
+            AppendInt(sb, "glassIntensity", cfg.GlassIntensity, true);
+            AppendInt(sb, "glassOpacity", cfg.GlassOpacity, true);
 
             sb.Append("  \"pinnedApps\": [");
             for (int i = 0; i < cfg.PinnedApps.Count; i++)
@@ -777,6 +836,7 @@ namespace WindowsTweaks.Launcher
                         case "leftWidget": cfg.LeftWidget = v; break;
                         case "rightWidget": cfg.RightWidget = v; break;
                         case "customNote": cfg.CustomNote = v; break;
+                        case "backdropStyle": cfg.BackdropStyle = v; break;
                     }
                 }
                 else if (idx < s.Length && s[idx] == '[')
@@ -805,9 +865,19 @@ namespace WindowsTweaks.Launcher
                         case "enableCalculator": cfg.EnableCalculator = b; break;
                         case "enableShellPrefix": cfg.EnableShellPrefix = b; break;
                         case "enableWebSearchPrefix": cfg.EnableWebSearchPrefix = b; break;
+                        case "enableSettingsSearch": cfg.EnableSettingsSearch = b; break;
                         case "animateDesktopSwitch": cfg.AnimateDesktopSwitch = b; break;
                         case "maxResults":
                             if (int.TryParse(tok, out num) && num >= 3 && num <= 15) cfg.MaxResults = num;
+                            break;
+                        case "glassBlur":
+                            if (int.TryParse(tok, out num)) cfg.GlassBlur = Math.Max(0, Math.Min(100, num));
+                            break;
+                        case "glassIntensity":
+                            if (int.TryParse(tok, out num)) cfg.GlassIntensity = Math.Max(0, Math.Min(100, num));
+                            break;
+                        case "glassOpacity":
+                            if (int.TryParse(tok, out num)) cfg.GlassOpacity = Math.Max(10, Math.Min(100, num));
                             break;
                     }
                 }
@@ -851,6 +921,7 @@ namespace WindowsTweaks.Launcher
     {
         OpenWindow,
         InstalledApp,
+        WindowsSetting,
         Calculator,
         ShellCommand,
         WebSearch
@@ -1158,6 +1229,139 @@ namespace WindowsTweaks.Launcher
             });
             return list;
         }
+
+        private sealed class SettingSpec
+        {
+            public readonly string Title;
+            public readonly string Uri;
+            public readonly string Desc;
+            public readonly string Keywords;
+            public readonly string Glyph;
+            public SettingSpec(string title, string uri, string desc, string keywords, string glyph)
+            {
+                Title = title;
+                Uri = uri;
+                Desc = desc;
+                Keywords = keywords;
+                Glyph = glyph;
+            }
+        }
+
+        private static readonly SettingSpec[] _settingsCatalog = new SettingSpec[]
+        {
+            new SettingSpec("Display Settings", "ms-settings:display", "Resolution, scale, orientation, HDR & monitors", "screen monitor resolution refresh rate brightness scale scaling dual display", "\uE7F4"),
+            new SettingSpec("Night Light Settings", "ms-settings:nightlight", "Blue light filter and schedule", "night light blue light warm eye comfort schedule", "\uE708"),
+            new SettingSpec("Sound & Audio Settings", "ms-settings:sound", "Volume, output devices, input & spatial sound", "audio volume speakers headphones output input mic sound mixer", "\uE767"),
+            new SettingSpec("Notifications & Actions", "ms-settings:notifications", "App notifications and do not disturb", "notifications alerts banners toast do not disturb", "\uEA8F"),
+            new SettingSpec("Focus & Focus Sessions", "ms-settings:quiethours", "Focus sessions and quiet hours", "focus mode quiet hours timer concentration", "\uE708"),
+            new SettingSpec("Power & Battery", "ms-settings:powersleep", "Screen timeout, sleep, power mode & battery", "power sleep battery energy saver power plan screen off timeout", "\uE850"),
+            new SettingSpec("Storage & Disk Cleanup", "ms-settings:storagesense", "Storage usage, temporary files & cleanup", "disk space storage cleanup temp files drive capacity", "\uEDA2"),
+            new SettingSpec("Multitasking & Snap", "ms-settings:multitasking", "Window snapping, Alt+Tab & virtual desktops", "snap windows alt tab virtual desktops timeline multitasking", "\uE737"),
+            new SettingSpec("Activation Settings", "ms-settings:activation", "Windows license & activation status", "license product key activate windows", "\uE8D7"),
+            new SettingSpec("About This PC", "ms-settings:about", "Device specs, Windows version, rename PC", "specs ram cpu system info computer name windows version build", "\uE946"),
+            new SettingSpec("Clipboard History", "ms-settings:clipboard", "Clipboard history and sync across devices", "copy paste clipboard history", "\uE77F"),
+            new SettingSpec("Remote Desktop", "ms-settings:remotedesktop", "Remote Desktop access settings", "rdp remote desktop connection", "\uE8AF"),
+            new SettingSpec("Recovery & Reset PC", "ms-settings:recovery", "Reset this PC, advanced startup & go back", "reset windows factory recovery safe mode reboot uefi bios", "\uE777"),
+            new SettingSpec("Troubleshoot Windows", "ms-settings:troubleshoot", "Windows troubleshooters and diagnostics", "fix repair diagnostics troubleshooter", "\uE90F"),
+            new SettingSpec("Bluetooth & Devices", "ms-settings:bluetooth", "Pair Bluetooth headphones, controllers & devices", "bluetooth pair headphones earbuds speaker controller wireless device", "\uE702"),
+            new SettingSpec("Printers & Scanners", "ms-settings:printers", "Manage printers, scanners & print queue", "printer scanner print pdf", "\uE749"),
+            new SettingSpec("Mouse Settings", "ms-settings:mousetouchpad", "Pointer speed, scroll direction & buttons", "mouse cursor sensitivity scroll speed primary button", "\uE962"),
+            new SettingSpec("Touchpad Settings", "ms-settings:devices-touchpad", "Touchpad sensitivity, gestures & taps", "touchpad trackpad gestures tap scroll", "\uEFA5"),
+            new SettingSpec("Typing & Keyboard", "ms-settings:typing", "Touch keyboard, autocorrect & multilingual text", "keyboard typing spellcheck autocorrect hardware keyboard", "\uE765"),
+            new SettingSpec("Cameras Settings", "ms-settings:camera", "Connected cameras and brightness controls", "webcam camera video", "\uE714"),
+            new SettingSpec("USB Settings", "ms-settings:usb", "USB connection notifications and saver", "usb ports devices", "\uE88E"),
+            new SettingSpec("Network & Internet", "ms-settings:network", "Network status, adapter properties & data", "internet connection network status ip dns", "\uE968"),
+            new SettingSpec("Wi-Fi Settings", "ms-settings:network-wifi", "Connect to wireless networks & saved passwords", "wifi wireless wlan hotspot ssid password", "\uE701"),
+            new SettingSpec("Ethernet Settings", "ms-settings:network-ethernet", "Wired network connection, IP & DNS", "ethernet lan cable wired ip dns", "\uE839"),
+            new SettingSpec("VPN Settings", "ms-settings:network-vpn", "Add and connect virtual private networks", "vpn tunnel private network", "\uE705"),
+            new SettingSpec("Mobile Hotspot", "ms-settings:network-mobilehotspot", "Share internet connection over Wi-Fi", "hotspot tether share wifi", "\uE704"),
+            new SettingSpec("Proxy Settings", "ms-settings:network-proxy", "Automatic and manual HTTP proxy server", "proxy pac server network", "\uE969"),
+            new SettingSpec("Airplane Mode", "ms-settings:network-airplanemode", "Disable all wireless radios quickly", "airplane flight wireless off", "\uE709"),
+            new SettingSpec("Personalization", "ms-settings:personalization", "Wallpaper, themes, colors & lock screen", "appearance look customize theme personalization", "\uE771"),
+            new SettingSpec("Background & Wallpaper", "ms-settings:personalization-background", "Desktop background picture, slideshow or color", "wallpaper desktop background picture image", "\uEB9F"),
+            new SettingSpec("Colors, Dark & Light Mode", "ms-settings:colors", "Dark/Light mode, accent colors & transparency", "dark mode light mode theme accent color transparency effects", "\uE790"),
+            new SettingSpec("Themes Settings", "ms-settings:themes", "Desktop icon settings, cursors & themes", "themes desktop icons mouse cursor", "\uE771"),
+            new SettingSpec("Lock Screen Settings", "ms-settings:lockscreen", "Lock screen image, widgets & screen saver", "lock screen clock widgets screen saver", "\uE72E"),
+            new SettingSpec("Taskbar Settings", "ms-settings:taskbar", "Taskbar alignment, system tray & behaviors", "taskbar tray auto hide corner icons widgets", "\uE75B"),
+            new SettingSpec("Start Menu Settings", "ms-settings:personalization-start", "Start pins, recent items & folders", "start menu pins recommendations folders", "\uE74C"),
+            new SettingSpec("Fonts Settings", "ms-settings:fonts", "Installed fonts preview and drag-to-install", "fonts typography", "\uE8D2"),
+            new SettingSpec("Installed Apps", "ms-settings:appsfeatures", "Uninstall, repair or modify installed apps", "uninstall remove programs installed apps software", "\uE71D"),
+            new SettingSpec("Default Apps", "ms-settings:defaultapps", "Set default browser, file types & links", "default browser file association open with extensions", "\uE74C"),
+            new SettingSpec("Startup Apps", "ms-settings:startupapps", "Manage apps that start automatically on sign-in", "startup autorun boot programs logon login", "\uE7E8"),
+            new SettingSpec("Accounts & Profile", "ms-settings:yourinfo", "Microsoft account, avatar & profile details", "account user profile email", "\uE77B"),
+            new SettingSpec("Sign-in Options", "ms-settings:signinoptions", "Windows Hello, PIN, fingerprint & password", "password pin windows hello fingerprint lock login", "\uE8D7"),
+            new SettingSpec("Date & Time Settings", "ms-settings:dateandtime", "Time zone, automatic sync & format", "clock timezone date time sync ntp", "\uE823"),
+            new SettingSpec("Language & Region", "ms-settings:regionlanguage", "Display language, keyboard layouts & region", "language keyboard layout input locale region country", "\uE775"),
+            new SettingSpec("Game Mode & Gaming", "ms-settings:gaming-gamemode", "Optimize Windows PC for gaming", "gaming game mode fps", "\uE7FC"),
+            new SettingSpec("Accessibility Settings", "ms-settings:easeofaccess", "Text size, contrast, magnifier & narrator", "accessibility ease of access text size magnifier high contrast", "\uE776"),
+            new SettingSpec("Privacy & Security", "ms-settings:privacy", "App permissions, diagnostics & security", "privacy permissions telemetry tracking", "\uE72E"),
+            new SettingSpec("Camera Privacy", "ms-settings:privacy-webcam", "Choose which apps can access your camera", "camera permission webcam privacy", "\uE714"),
+            new SettingSpec("Microphone Privacy", "ms-settings:privacy-microphone", "Choose which apps can access your microphone", "microphone mic permission audio privacy", "\uE720"),
+            new SettingSpec("Location Privacy", "ms-settings:privacy-location", "Location services and app access", "location gps privacy", "\uE81D"),
+            new SettingSpec("Windows Security & Firewall", "ms-settings:windowsdefender", "Virus threat protection, firewall & defender", "defender antivirus firewall security scan protection", "\uEA18"),
+            new SettingSpec("Windows Update", "ms-settings:windowsupdate", "Check for updates, pause & update history", "windows update check updates patch restart", "\uE895"),
+            new SettingSpec("Developer Settings", "ms-settings:developers", "Developer Mode, PowerShell policy & terminal", "developer mode sideload powershell sudo", "\uEC7A"),
+            new SettingSpec("Device Manager", "devmgmt.msc", "Inspect hardware drivers & devices", "drivers hardware gpu usb device manager", "\uE950"),
+            new SettingSpec("Windows Services", "services.msc", "Manage background Windows services", "services daemon background", "\uE913"),
+            new SettingSpec("Disk Management", "diskmgmt.msc", "Partitions, volumes & drive letters", "partition format drive volume disk", "\uEDA2"),
+            new SettingSpec("Network Connections", "ncpa.cpl", "Classic network adapter properties (IPv4/IPv6)", "adapter ethernet wifi ipv4 dns control panel", "\uE839"),
+            new SettingSpec("Environment Variables", "rundll32.exe sysdm.cpl,EditEnvironmentVariables", "Edit user and system PATH & env vars", "path environment variables env system properties", "\uE943"),
+            new SettingSpec("Control Panel", "control.exe", "Classic Windows Control Panel", "control panel classic settings", "\uE713")
+        };
+
+        public static List<LauncherItem> GetMatchingSettings(string query)
+        {
+            List<LauncherItem> matches = new List<LauncherItem>();
+            if (string.IsNullOrWhiteSpace(query)) return matches;
+
+            string q = query.Trim();
+            if (q.StartsWith("settings ", StringComparison.OrdinalIgnoreCase))
+            {
+                q = q.Substring(9).Trim();
+            }
+            else if (q.StartsWith("setting ", StringComparison.OrdinalIgnoreCase))
+            {
+                q = q.Substring(8).Trim();
+            }
+
+            for (int i = 0; i < _settingsCatalog.Length; i++)
+            {
+                SettingSpec spec = _settingsCatalog[i];
+                int score = ScoreSetting(spec, q);
+                if (score <= 0) continue;
+
+                LauncherItem item = new LauncherItem();
+                item.Kind = LauncherItemKind.WindowsSetting;
+                item.Title = spec.Title;
+                item.Subtitle = "Windows Settings · " + spec.Desc;
+                item.Target = spec.Uri;
+                item.FallbackGlyph = spec.Glyph;
+                item.Score = score;
+                matches.Add(item);
+            }
+            return matches;
+        }
+
+        private static int ScoreSetting(SettingSpec spec, string q)
+        {
+            if (q.Length == 0) return 240;
+            int idxT = spec.Title.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+            if (idxT == 0) return 560 - spec.Title.Length;
+            if (idxT > 0)
+            {
+                // Word-start match inside title scores higher than mid-word match
+                bool wordBoundary = spec.Title[idxT - 1] == ' ';
+                return (wordBoundary ? 420 : 320) - idxT;
+            }
+            int idxK = spec.Keywords.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+            if (idxK == 0 || (idxK > 0 && spec.Keywords[idxK - 1] == ' ')) return 340 - idxK / 2;
+            if (idxK > 0) return 230;
+            int idxD = spec.Desc.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+            if (idxD >= 0) return 190;
+            int idxU = spec.Uri.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+            if (idxU >= 0) return 160;
+            return 0;
+        }
     }
 
     internal static class WinTheme
@@ -1166,18 +1370,56 @@ namespace WindowsTweaks.Launcher
         public static System.Windows.Media.Color AccentColor { get; private set; }
         public static System.Windows.Media.Color AccentTextColor { get; private set; }
         private static Style _scrollBarStyle;
+        private static Style _sliderStyle;
 
         public static void Refresh(ResourceDictionary res)
+        {
+            Refresh(res, null);
+        }
+
+        private static byte ClampByte(int val, int min, int max)
+        {
+            return (byte)Math.Max(min, Math.Min(max, val));
+        }
+
+        public static void Refresh(ResourceDictionary res, LauncherConfig cfg)
         {
             IsDark = ReadIsDarkMode();
             AccentColor = ReadAccentColor(IsDark);
             double lum = (0.299 * AccentColor.R + 0.587 * AccentColor.G + 0.114 * AccentColor.B) / 255.0;
             AccentTextColor = lum > 0.58 ? System.Windows.Media.Color.FromRgb(16, 16, 16) : Colors.White;
 
+            int blurVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassBlur)) : 70;
+            int intVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassIntensity)) : 55;
+            int opVal = cfg != null ? Math.Max(10, Math.Min(100, cfg.GlassOpacity)) : 72;
+            string style = cfg != null && !string.IsNullOrEmpty(cfg.BackdropStyle) ? cfg.BackdropStyle : "GlassBlur";
+
+            double blurNorm = blurVal / 100.0;
+            double intNorm = intVal / 100.0;
+            double opNorm = opVal / 100.0;
+            if (string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase))
+            {
+                opNorm = Math.Max(opNorm, 0.92);
+            }
+            else if (string.Equals(style, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase))
+            {
+                // Keep WPF layer lighter in FrostedAcrylic so DWM GradientColor + blur carry the density
+                opNorm = opNorm * 0.45;
+            }
+            byte glassAlpha = ClampByte((int)Math.Round(opNorm * 255.0), 18, 255);
+
             if (IsDark)
             {
                 res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 32, 32));
                 res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(225, 36, 36, 36));
+                byte baseR = ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
+                byte baseG = ClampByte((int)Math.Round(42.0 - 26.0 * intNorm + 10.0 * blurNorm), 10, 64);
+                byte baseB = ClampByte((int)Math.Round(46.0 - 28.0 * intNorm + 13.0 * blurNorm), 12, 70);
+                res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
+                res["LauncherBorderBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
+                    ClampByte((int)Math.Round(68 + 56 * blurNorm + 38 * intNorm), 40, 200), 255, 255, 255));
+                res["LauncherNoteBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
+                    ClampByte((int)Math.Round(Math.Max(48, glassAlpha * 0.55)), 40, 210), 16, 16, 18));
                 res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 45, 45, 45));
                 res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(245, 58, 58, 58));
                 res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(195, 72, 72, 72));
@@ -1187,11 +1429,11 @@ namespace WindowsTweaks.Launcher
                 res["InputBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(78, 78, 78));
                 res["KeycapBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(58, 58, 58));
                 res["KeycapBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(86, 86, 86));
-                res["SelectedBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(95, 255, 255, 255));
+                res["SelectedBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(85, 255, 255, 255));
                 res["TextPrimary"] = new SolidColorBrush(Colors.White);
                 res["TextSecondary"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(205, 205, 205));
                 res["TextMuted"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 148, 148));
-                res["DividerBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(75, 255, 255, 255));
+                res["DividerBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(65, 255, 255, 255));
                 res["SuccessBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(108, 203, 95));
                 res["ScrollbarThumbBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(105, 255, 255, 255));
                 res["ScrollbarThumbHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(165, 255, 255, 255));
@@ -1201,6 +1443,14 @@ namespace WindowsTweaks.Launcher
             {
                 res["WindowFallbackBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(243, 243, 243));
                 res["SurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(238, 249, 249, 249));
+                byte baseR = ClampByte((int)Math.Round(232.0 + 20.0 * intNorm + 3.0 * blurNorm), 220, 255);
+                byte baseG = ClampByte((int)Math.Round(234.0 + 18.0 * intNorm + 3.0 * blurNorm), 220, 255);
+                byte baseB = ClampByte((int)Math.Round(238.0 + 15.0 * intNorm + 2.0 * blurNorm), 222, 255);
+                res["LauncherSurfaceBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(glassAlpha, baseR, baseG, baseB));
+                res["LauncherBorderBrush"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
+                    ClampByte((int)Math.Round(55 + 45 * blurNorm + 35 * intNorm), 35, 160), 0, 0, 0));
+                res["LauncherNoteBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
+                    ClampByte((int)Math.Round(Math.Max(70, glassAlpha * 0.65)), 55, 225), 255, 255, 255));
                 res["CardBg"] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(248, 255, 255, 255));
                 res["CardHoverBg"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(244, 244, 244));
                 res["CardBorder"] = new SolidColorBrush(System.Windows.Media.Color.FromRgb(224, 224, 224));
@@ -1225,6 +1475,7 @@ namespace WindowsTweaks.Launcher
             res["AccentHoverBrush"] = new SolidColorBrush(Blend(AccentColor, IsDark ? Colors.Black : Colors.White, 0.14));
             res["AccentTextBrush"] = new SolidColorBrush(AccentTextColor);
             if (_scrollBarStyle == null) _scrollBarStyle = CreateFluentScrollBarStyle();
+            if (_sliderStyle == null) _sliderStyle = CreateFluentSliderStyle();
             res[typeof(System.Windows.Controls.Primitives.ScrollBar)] = _scrollBarStyle;
         }
 
@@ -1317,6 +1568,106 @@ namespace WindowsTweaks.Launcher
                 "  </Style.Triggers>" +
                 "</Style>";
             return (Style)XamlReader.Parse(xaml);
+        }
+
+        public static Style CreateFluentSliderStyle()
+        {
+            if (_sliderStyle != null) return _sliderStyle;
+            string rptTpl = "<RepeatButton.Template><ControlTemplate TargetType='RepeatButton'><Border Height='4' CornerRadius='2' Background='{TemplateBinding Background}'/></ControlTemplate></RepeatButton.Template>";
+            _sliderStyle = (Style)XamlReader.Parse(
+                "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Slider'>" +
+                "  <Setter Property='Height' Value='24'/>" +
+                "  <Setter Property='IsMoveToPointEnabled' Value='True'/>" +
+                "  <Setter Property='SnapsToDevicePixels' Value='True'/>" +
+                "  <Setter Property='Cursor' Value='Hand'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='Slider'>" +
+                "        <Grid VerticalAlignment='Center'>" +
+                "          <Border Height='4' CornerRadius='2' Background='{DynamicResource DividerBrush}' VerticalAlignment='Center'/>" +
+                "          <Track x:Name='PART_Track'>" +
+                "            <Track.DecreaseRepeatButton><RepeatButton Command='Slider.DecreaseLarge' Background='{DynamicResource AccentBrush}'>" + rptTpl + "</RepeatButton></Track.DecreaseRepeatButton>" +
+                "            <Track.IncreaseRepeatButton><RepeatButton Command='Slider.IncreaseLarge' Background='Transparent'>" + rptTpl + "</RepeatButton></Track.IncreaseRepeatButton>" +
+                "            <Track.Thumb>" +
+                "              <Thumb>" +
+                "                <Thumb.Template><ControlTemplate TargetType='Thumb'>" +
+                "                  <Grid Width='16' Height='16'>" +
+                "                    <Ellipse Fill='{DynamicResource CardBg}' Stroke='{DynamicResource CardBorder}' StrokeThickness='1'/>" +
+                "                    <Ellipse x:Name='Inner' Width='8' Height='8' Fill='{DynamicResource AccentBrush}'/>" +
+                "                  </Grid>" +
+                "                  <ControlTemplate.Triggers>" +
+                "                    <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Inner' Property='Width' Value='10'/><Setter TargetName='Inner' Property='Height' Value='10'/></Trigger>" +
+                "                  </ControlTemplate.Triggers>" +
+                "                </ControlTemplate></Thumb.Template>" +
+                "              </Thumb>" +
+                "            </Track.Thumb>" +
+                "          </Track>" +
+                "        </Grid>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>");
+            return _sliderStyle;
+        }
+
+        public static void ApplyLauncherBackdrop(Window w, Panel fallbackPanel, LauncherConfig cfg)
+        {
+            IntPtr hwnd = new WindowInteropHelper(w).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            int dark = IsDark ? 1 : 0;
+            Native.DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+
+            int corner = 2; // DWMWCP_ROUND
+            Native.DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
+
+            string style = cfg != null && !string.IsNullOrEmpty(cfg.BackdropStyle) ? cfg.BackdropStyle : "GlassBlur";
+            int blurVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassBlur)) : 70;
+            int intVal = cfg != null ? Math.Max(0, Math.Min(100, cfg.GlassIntensity)) : 55;
+            int opVal = cfg != null ? Math.Max(10, Math.Min(100, cfg.GlassOpacity)) : 72;
+
+            Native.MARGINS margins = new Native.MARGINS { L = -1, R = -1, T = -1, B = -1 };
+            Native.DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+            if (string.Equals(style, "Mica", StringComparison.OrdinalIgnoreCase))
+            {
+                Native.SetAccentPolicy(hwnd, 0, 0, 0);
+                int mica = 2; // DWMSBT_MAINWINDOW
+                Native.DwmSetWindowAttribute(hwnd, 38, ref mica, sizeof(int));
+            }
+            else if (string.Equals(style, "Solid", StringComparison.OrdinalIgnoreCase) || blurVal <= 0)
+            {
+                int none = 0; // DWMSBT_NONE
+                Native.DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
+                Native.SetAccentPolicy(hwnd, 0 /* ACCENT_DISABLED */, 0, 0);
+            }
+            else if (string.Equals(style, "FrostedAcrylic", StringComparison.OrdinalIgnoreCase))
+            {
+                int none = 0;
+                Native.DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
+                double opScale = (opVal / 100.0) * 0.65 + (blurVal / 100.0) * 0.20;
+                byte a = ClampByte((int)Math.Round(opScale * 220.0), 18, 235);
+                byte rgb = IsDark ? ClampByte((int)Math.Round(36 - 24 * (intVal / 100.0)), 8, 52)
+                                  : ClampByte((int)Math.Round(235 + 18 * (intVal / 100.0)), 220, 255);
+                uint gradColor = ((uint)a << 24) | ((uint)rgb << 16) | ((uint)rgb << 8) | rgb;
+                Native.SetAccentPolicy(hwnd, 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */, 2, gradColor);
+            }
+            else
+            {
+                // Default user-preferred pure Glass Blur (no Acrylic noise grain)
+                int none = 0; // Clear DWMWA_SYSTEMBACKDROP_TYPE so SetWindowCompositionAttribute takes precedence cleanly
+                Native.DwmSetWindowAttribute(hwnd, 38, ref none, sizeof(int));
+                Native.SetAccentPolicy(hwnd, 3 /* ACCENT_ENABLE_BLURBEHIND */, 2, 0);
+            }
+
+            w.Background = System.Windows.Media.Brushes.Transparent;
+            if (fallbackPanel != null) fallbackPanel.Background = System.Windows.Media.Brushes.Transparent;
+            HwndSource hs = HwndSource.FromHwnd(hwnd);
+            if (hs != null && hs.CompositionTarget != null)
+            {
+                hs.CompositionTarget.BackgroundColor = Colors.Transparent;
+            }
         }
 
         public static void ApplyBackdrop(Window w, Panel fallbackPanel, bool acrylic)
@@ -1589,16 +1940,14 @@ namespace WindowsTweaks.Launcher
         {
             _container = new Border
             {
-                Width = 225,
-                CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1),
+                Width = 235,
+                BorderThickness = new Thickness(0),
                 Padding = new Thickness(14, 12, 14, 12),
-                Margin = isLeft ? new Thickness(0, 0, 10, 0) : new Thickness(10, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Background = System.Windows.Media.Brushes.Transparent,
                 Visibility = Visibility.Collapsed
             };
-            _container.SetResourceReference(Border.BackgroundProperty, "SurfaceBg");
-            _container.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
 
             _body = new StackPanel();
             _container.Child = _body;
@@ -1723,6 +2072,7 @@ namespace WindowsTweaks.Launcher
                     FontSize = 12.5,
                     VerticalContentAlignment = VerticalAlignment.Top
                 };
+                _noteBox.SetResourceReference(TextBox.BackgroundProperty, "LauncherNoteBg");
                 _notePlaceholder = new TextBlock
                 {
                     Text = "Write quick notes here...",
@@ -2258,10 +2608,15 @@ namespace WindowsTweaks.Launcher
         private CheckBox _calcChk;
         private CheckBox _shellChk;
         private CheckBox _webChk;
+        private CheckBox _settingsSearchChk;
         private CheckBox _animChk;
         private CheckBox _startupChk;
         private CheckBox _disableNativeHostsChk;
         private ComboBox _posCombo;
+        private ComboBox _backdropCombo;
+        private Slider _blurSlider;
+        private Slider _intensitySlider;
+        private Slider _opacitySlider;
         private ComboBox _leftWidgetCombo;
         private ComboBox _rightWidgetCombo;
         private TextBox _pinnedBox;
@@ -2330,6 +2685,7 @@ namespace WindowsTweaks.Launcher
             _calcChk = AddToggleCard(stack, "Inline calculator (=expr or math)", "Evaluate math expressions directly in the search bar (Enter copies result).", _cfg.EnableCalculator);
             _shellChk = AddToggleCard(stack, "Shell command prefix (> cmd)", "Run PowerShell commands directly using '>' prefix.", _cfg.EnableShellPrefix);
             _webChk = AddToggleCard(stack, "Web search prefix (? query)", "Search the web in your default browser using '?' prefix.", _cfg.EnableWebSearchPrefix);
+            _settingsSearchChk = AddToggleCard(stack, "Browse Windows Settings in search", "Show matching Windows Settings pages (e.g. wifi, display, bluetooth, updates) directly in results.", _cfg.EnableSettingsSearch);
             _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
             _disableNativeHostsChk = AddToggleCard(stack, "Kill & disable SearchHost & StartMenuExperienceHost (Admin)", "Backs up ACLs, kills both, and renames both .exe files to .bak so Windows cannot respawn them; restores on uninstall.", NativeHostsManager.IsDisabled());
             _startupChk.Checked += delegate
@@ -2363,6 +2719,17 @@ namespace WindowsTweaks.Launcher
             _posCombo.Items.Add("Center");
             _posCombo.SelectedItem = _cfg.Position == "Center" ? "Center" : "Top";
             stack.Children.Add(_posCombo);
+
+            AddSectionLabel(stack, "Glass Blur & Transparency");
+            _backdropCombo = new ComboBox { Style = WinTheme.CreateComboStyle(), Margin = new Thickness(0, 0, 0, 8) };
+            string[] backdropOpts = new string[] { "GlassBlur", "FrostedAcrylic", "Mica", "Solid" };
+            for (int i = 0; i < backdropOpts.Length; i++) _backdropCombo.Items.Add(backdropOpts[i]);
+            _backdropCombo.SelectedItem = Array.IndexOf(backdropOpts, _cfg.BackdropStyle) >= 0 ? _cfg.BackdropStyle : "GlassBlur";
+            stack.Children.Add(_backdropCombo);
+
+            _blurSlider = AddSliderCard(stack, "Blur (0 = clear glass)", 0, 100, _cfg.GlassBlur);
+            _intensitySlider = AddSliderCard(stack, "Intensity (frost contrast)", 0, 100, _cfg.GlassIntensity);
+            _opacitySlider = AddSliderCard(stack, "Opacity", 10, 100, _cfg.GlassOpacity);
 
             AddSectionLabel(stack, "Side Widgets (Off by default)");
             Grid wg = new Grid { Margin = new Thickness(0, 0, 0, 12) };
@@ -2419,6 +2786,51 @@ namespace WindowsTweaks.Launcher
             p.Children.Add(tb);
         }
 
+        private Slider AddSliderCard(Panel parent, string title, int min, int max, int initial)
+        {
+            Border b = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6) };
+            b.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            b.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+
+            Grid g = new Grid();
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            Grid top = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            TextBlock lbl = new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeights.SemiBold };
+            lbl.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            Grid.SetColumn(lbl, 0);
+            top.Children.Add(lbl);
+
+            int clamped = Math.Max(min, Math.Min(max, initial));
+            TextBlock valTxt = new TextBlock { Text = clamped + "%", FontSize = 12.5, FontWeight = FontWeights.SemiBold };
+            valTxt.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            Grid.SetColumn(valTxt, 1);
+            top.Children.Add(valTxt);
+            Grid.SetRow(top, 0);
+            g.Children.Add(top);
+
+            Slider s = new Slider
+            {
+                Style = WinTheme.CreateFluentSliderStyle(),
+                Minimum = min,
+                Maximum = max,
+                Value = clamped,
+                TickFrequency = 1,
+                IsSnapToTickEnabled = true
+            };
+            s.ValueChanged += delegate { valTxt.Text = ((int)Math.Round(s.Value)) + "%"; };
+            Grid.SetRow(s, 1);
+            g.Children.Add(s);
+
+            b.Child = g;
+            parent.Children.Add(b);
+            return s;
+        }
+
         private CheckBox AddToggleCard(Panel parent, string title, string desc, bool checkedVal)
         {
             Border b = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 6) };
@@ -2469,7 +2881,12 @@ namespace WindowsTweaks.Launcher
             _cfg.EnableCalculator = _calcChk.IsChecked == true;
             _cfg.EnableShellPrefix = _shellChk.IsChecked == true;
             _cfg.EnableWebSearchPrefix = _webChk.IsChecked == true;
+            _cfg.EnableSettingsSearch = _settingsSearchChk.IsChecked == true;
             _cfg.Position = _posCombo.SelectedItem != null ? _posCombo.SelectedItem.ToString() : "Top";
+            _cfg.BackdropStyle = _backdropCombo.SelectedItem != null ? _backdropCombo.SelectedItem.ToString() : "GlassBlur";
+            _cfg.GlassBlur = (int)Math.Round(_blurSlider.Value);
+            _cfg.GlassIntensity = (int)Math.Round(_intensitySlider.Value);
+            _cfg.GlassOpacity = (int)Math.Round(_opacitySlider.Value);
             _cfg.LeftWidget = _leftWidgetCombo.SelectedItem != null ? _leftWidgetCombo.SelectedItem.ToString() : "None";
             _cfg.RightWidget = _rightWidgetCombo.SelectedItem != null ? _rightWidgetCombo.SelectedItem.ToString() : "None";
             _cfg.CustomNote = _noteBox.Text ?? "";
@@ -2536,6 +2953,9 @@ namespace WindowsTweaks.Launcher
         private bool _closingForExit;
 
         private Grid _outerGrid;
+        private Border _mainFrame;
+        private Border _leftDivider;
+        private Border _rightDivider;
         private TextBox _searchBox;
         private TextBlock _placeholder;
         private StackPanel _resultsPanel;
@@ -2564,7 +2984,7 @@ namespace WindowsTweaks.Launcher
             ShowActivated = true;
             FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
 
-            WinTheme.Refresh(Application.Current.Resources);
+            WinTheme.Refresh(Application.Current.Resources, _cfg);
             BuildUi();
 
             _widgetTimer = new DispatcherTimer();
@@ -2584,10 +3004,16 @@ namespace WindowsTweaks.Launcher
 
             SourceInitialized += delegate
             {
-                Native.StripCaptionButtons(new WindowInteropHelper(this).Handle);
-                WinTheme.ApplyBackdrop(this, _outerGrid, true);
+                ApplyLauncherVisuals();
                 SystemEvents.UserPreferenceChanged += OnThemeChanged;
                 SystemEvents.SessionEnding += OnSessionEnding;
+            };
+            Activated += delegate
+            {
+                if (IsVisible)
+                {
+                    WinTheme.ApplyLauncherBackdrop(this, _outerGrid, _cfg);
+                }
             };
             Deactivated += delegate
             {
@@ -2607,15 +3033,22 @@ namespace WindowsTweaks.Launcher
             PreviewKeyDown += OnLauncherKeyDown;
         }
 
+        private void ApplyLauncherVisuals()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            Native.StripCaptionButtons(hwnd);
+            WinTheme.ApplyLauncherBackdrop(this, _outerGrid, _cfg);
+        }
+
         private void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e)
         {
             if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color)
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    WinTheme.Refresh(Application.Current.Resources);
-                    Native.StripCaptionButtons(new WindowInteropHelper(this).Handle);
-                    WinTheme.ApplyBackdrop(this, _outerGrid, true);
+                    WinTheme.Refresh(Application.Current.Resources, _cfg);
+                    ApplyLauncherVisuals();
                 }));
             }
         }
@@ -2627,29 +3060,49 @@ namespace WindowsTweaks.Launcher
 
         private void BuildUi()
         {
-            _outerGrid = new Grid { Margin = new Thickness(10) };
-            _outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _outerGrid = new Grid { Margin = new Thickness(0) };
+            _mainFrame = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1)
+            };
+            _mainFrame.SetResourceReference(Border.BackgroundProperty, "LauncherSurfaceBg");
+            _mainFrame.SetResourceReference(Border.BorderBrushProperty, "LauncherBorderBrush");
+            _outerGrid.Children.Add(_mainFrame);
+
+            Grid innerCols = new Grid();
+            innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            innerCols.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _mainFrame.Child = innerCols;
 
             _leftWidget = new WidgetPanelHost(true);
             Grid.SetColumn(_leftWidget.View, 0);
-            _outerGrid.Children.Add(_leftWidget.View);
+            innerCols.Children.Add(_leftWidget.View);
+
+            _leftDivider = new Border { Width = 1, Visibility = Visibility.Collapsed };
+            _leftDivider.SetResourceReference(Border.BackgroundProperty, "DividerBrush");
+            Grid.SetColumn(_leftDivider, 1);
+            innerCols.Children.Add(_leftDivider);
 
             Border mainCard = new Border
             {
                 Width = 660,
-                CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1)
+                Background = System.Windows.Media.Brushes.Transparent
             };
-            mainCard.SetResourceReference(Border.BackgroundProperty, "SurfaceBg");
-            mainCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
-            Grid.SetColumn(mainCard, 1);
-            _outerGrid.Children.Add(mainCard);
+            Grid.SetColumn(mainCard, 2);
+            innerCols.Children.Add(mainCard);
+
+            _rightDivider = new Border { Width = 1, Visibility = Visibility.Collapsed };
+            _rightDivider.SetResourceReference(Border.BackgroundProperty, "DividerBrush");
+            Grid.SetColumn(_rightDivider, 3);
+            innerCols.Children.Add(_rightDivider);
 
             _rightWidget = new WidgetPanelHost(false);
-            Grid.SetColumn(_rightWidget.View, 2);
-            _outerGrid.Children.Add(_rightWidget.View);
+            Grid.SetColumn(_rightWidget.View, 4);
+            innerCols.Children.Add(_rightWidget.View);
 
             StackPanel mainStack = new StackPanel();
             mainCard.Child = mainStack;
@@ -2749,7 +3202,9 @@ namespace WindowsTweaks.Launcher
         {
             FlushNoteSave();
             _cfg = LauncherConfig.LoadOrSeed(_configPath);
+            WinTheme.Refresh(Application.Current.Resources, _cfg);
             ApplyWidgetConfig();
+            ApplyLauncherVisuals();
             if (IsVisible) RefreshResults();
         }
 
@@ -2757,6 +3212,8 @@ namespace WindowsTweaks.Launcher
         {
             _leftWidget.Configure(_cfg.LeftWidget, _cfg, HideLauncher, OnNoteEdited);
             _rightWidget.Configure(_cfg.RightWidget, _cfg, HideLauncher, OnNoteEdited);
+            if (_leftDivider != null) _leftDivider.Visibility = _leftWidget.View.Visibility;
+            if (_rightDivider != null) _rightDivider.Visibility = _rightWidget.View.Visibility;
         }
 
         private void OnNoteEdited(string text, bool flushNow)
@@ -2801,19 +3258,32 @@ namespace WindowsTweaks.Launcher
         {
             _lastShownUtc = DateTime.UtcNow;
             FlushNoteSave();
+            WinTheme.Refresh(Application.Current.Resources, _cfg);
             ApplyWidgetConfig();
             _searchBox.Text = "";
             _selectedIndex = 0;
             RefreshResults();
 
+            ApplyLauncherVisuals();
             PositionOnActiveMonitor(false);
             Show();
             UpdateLayout();
             PositionOnActiveMonitor(true);
+            ApplyLauncherVisuals();
             Activate();
             Native.SetForegroundWindow(new WindowInteropHelper(this).Handle);
             _searchBox.Focus();
             Keyboard.Focus(_searchBox);
+
+            // Re-assert DWM composition on the first rendered frame so blur never falls back to flat gray after Hide()
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(delegate
+            {
+                if (IsVisible)
+                {
+                    WinTheme.ApplyLauncherBackdrop(this, _outerGrid, _cfg);
+                    if (_mainFrame != null) _mainFrame.InvalidateVisual();
+                }
+            }));
 
             if (_leftWidget.View.Visibility == Visibility.Visible || _rightWidget.View.Visibility == Visibility.Visible)
             {
@@ -2991,6 +3461,15 @@ namespace WindowsTweaks.Launcher
                     }
                 }
 
+                if (_cfg.EnableSettingsSearch)
+                {
+                    List<LauncherItem> settingsMatches = SystemProviders.GetMatchingSettings(query);
+                    for (int i = 0; i < settingsMatches.Count; i++)
+                    {
+                        candidates.Add(settingsMatches[i]);
+                    }
+                }
+
                 candidates.Sort(delegate(LauncherItem a, LauncherItem b) { return b.Score.CompareTo(a.Score); });
                 for (int i = 0; i < candidates.Count && _displayed.Count < _cfg.MaxResults; i++)
                 {
@@ -3006,7 +3485,7 @@ namespace WindowsTweaks.Launcher
             {
                 TextBlock empty = new TextBlock
                 {
-                    Text = query.Length == 0 ? "Start typing to search apps, run =math, or >command" : "No matching windows or applications",
+                    Text = query.Length == 0 ? "Start typing to search apps, settings, =math, or >command" : "No matching windows, settings, or applications",
                     FontSize = 13,
                     Margin = new Thickness(12, 16, 12, 16),
                     HorizontalAlignment = HorizontalAlignment.Center
@@ -3252,6 +3731,20 @@ namespace WindowsTweaks.Launcher
                     else
                     {
                         Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = "shell:AppsFolder\\" + item.Target, UseShellExecute = true });
+                    }
+                }
+                else if (item.Kind == LauncherItemKind.WindowsSetting)
+                {
+                    int spIdx = item.Target.IndexOf(' ');
+                    if (!item.Target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase) && spIdx > 0)
+                    {
+                        string file = item.Target.Substring(0, spIdx);
+                        string args = item.Target.Substring(spIdx + 1);
+                        Process.Start(new ProcessStartInfo { FileName = file, Arguments = args, UseShellExecute = true });
+                    }
+                    else
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = item.Target, UseShellExecute = true });
                     }
                 }
                 else if (item.Kind == LauncherItemKind.Calculator)
