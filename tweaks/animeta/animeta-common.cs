@@ -38,6 +38,7 @@ namespace WindowsTweaks.Animeta
         public const uint MWMO_INPUTAVAILABLE = 0x0004;
 
         public const int VK_BACK = 0x08;
+        public const int VK_RETURN = 0x0D;
         public const int VK_SHIFT = 0x10;
         public const int VK_CONTROL = 0x11;
         public const int VK_MENU = 0x12;
@@ -45,8 +46,13 @@ namespace WindowsTweaks.Animeta
         public const int VK_SPACE = 0x20;
         public const int VK_DOWN = 0x28;
         public const int VK_F4 = 0x73;
+        public const int VK_F11 = 0x7A;
         public const int VK_LWIN = 0x5B;
         public const int VK_RWIN = 0x5C;
+
+        public const int QUNS_BUSY = 2;
+        public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
+        public const int QUNS_PRESENTATION_MODE = 4;
 
         public const uint LLKHF_ALTDOWN = 0x20;
 
@@ -564,6 +570,9 @@ namespace WindowsTweaks.Animeta
 
         [DllImport("shell32.dll")]
         public static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+
+        [DllImport("shell32.dll")]
+        public static extern int SHQueryUserNotificationState(out int pquns);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SHGetFileInfo(IntPtr pidl, uint dwFileAttributes, ref SHFILEINFOW psfi, uint cbSizeFileInfo, uint uFlags);

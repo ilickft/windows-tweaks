@@ -622,6 +622,8 @@ namespace WindowsTweaks.Animeta
             string cls = clsSb.ToString();
             if (IsIgnoredClass(cls)) return false;
 
+            if (IsFullscreenContext(hwnd, cfg)) return false;
+
             return ((style & Native.WS_CAPTION) == Native.WS_CAPTION) || cls == "ApplicationFrameWindow";
         }
 
@@ -655,17 +657,7 @@ namespace WindowsTweaks.Animeta
             Native.RECT r;
             if (!Native.GetWindowRect(hwnd, out r) || r.Width < 100 || r.Height < 60) return false;
 
-            if (cfg != null && cfg.SkipFullscreen)
-            {
-                IntPtr hMon = Native.MonitorFromRect(ref r, Native.MONITOR_DEFAULTTONEAREST);
-                if (hMon != IntPtr.Zero)
-                {
-                    Native.MONITORINFO mi = new Native.MONITORINFO();
-                    mi.cbSize = (uint)Marshal.SizeOf(typeof(Native.MONITORINFO));
-                    if (Native.GetMonitorInfo(hMon, ref mi) && IsFullscreenWindow(hwnd, r, mi.rcMonitor))
-                        return false;
-                }
-            }
+            if (IsFullscreenContext(hwnd, cfg)) return false;
 
             return true;
         }
@@ -711,6 +703,11 @@ namespace WindowsTweaks.Animeta
 
         public static bool IsFullscreenWindow(IntPtr hwnd, Native.RECT frameRect, Native.RECT monitorRect)
         {
+            return IsFullscreenWindow(hwnd, frameRect, monitorRect, default(Native.RECT));
+        }
+
+        public static bool IsFullscreenWindow(IntPtr hwnd, Native.RECT frameRect, Native.RECT monitorRect, Native.RECT workRect)
+        {
             if (monitorRect.Width <= 0 || monitorRect.Height <= 0) return false;
             long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
             bool hasCaption = (style & Native.WS_CAPTION) == Native.WS_CAPTION;
@@ -718,7 +715,87 @@ namespace WindowsTweaks.Animeta
                                  frameRect.Top <= monitorRect.Top + 2 &&
                                  frameRect.Right >= monitorRect.Right - 2 &&
                                  frameRect.Bottom >= monitorRect.Bottom - 2;
-            return coversMonitor && (!hasCaption || !Native.IsZoomed(hwnd));
+            if (!coversMonitor) return false;
+            if (!hasCaption || !Native.IsZoomed(hwnd)) return true;
+
+            bool hasTaskbarInset = workRect.Width > 0 && workRect.Height > 0 &&
+                                   (workRect.Width < monitorRect.Width - 16 || workRect.Height < monitorRect.Height - 16);
+            return hasTaskbarInset;
+        }
+
+        private static bool IsShellDesktopClass(string cls)
+        {
+            return string.Equals(cls, "Progman", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(cls, "WorkerW", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(cls, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(cls, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsActiveD3DFullscreenForMonitor(IntPtr hwnd, IntPtr targetMonitor, AnimetaConfig cfg)
+        {
+            if (cfg != null && !cfg.SkipFullscreen) return false;
+            try
+            {
+                int state;
+                if (Native.SHQueryUserNotificationState(out state) == 0)
+                {
+                    if (state == Native.QUNS_RUNNING_D3D_FULL_SCREEN || state == Native.QUNS_PRESENTATION_MODE)
+                        return true;
+                    if (state == Native.QUNS_BUSY)
+                    {
+                        IntPtr fg = Native.GetForegroundWindow();
+                        if (fg != IntPtr.Zero && fg != Native.GetShellWindow() && Native.IsWindow(fg) && !Native.IsIconic(fg))
+                        {
+                            StringBuilder sb = new StringBuilder(64);
+                            Native.GetClassName(fg, sb, sb.Capacity);
+                            if (!IsShellDesktopClass(sb.ToString()))
+                            {
+                                IntPtr mon = targetMonitor != IntPtr.Zero
+                                    ? targetMonitor
+                                    : (hwnd != IntPtr.Zero ? Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONEAREST) : IntPtr.Zero);
+                                IntPtr fgMon = Native.MonitorFromWindow(fg, Native.MONITOR_DEFAULTTONEAREST);
+                                if (fg == hwnd || (mon != IntPtr.Zero && fgMon == mon))
+                                    return true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool IsFullscreenContext(IntPtr hwnd, AnimetaConfig cfg)
+        {
+            if (cfg != null && !cfg.SkipFullscreen) return false;
+            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return false;
+
+            Native.RECT r;
+            bool gotRect = Native.GetExtendedFrameBounds(hwnd, out r);
+            if (!gotRect) gotRect = Native.GetWindowRect(hwnd, out r);
+
+            Native.RECT rawRect;
+            bool gotRaw = Native.GetWindowRect(hwnd, out rawRect);
+
+            IntPtr hMon = gotRect && r.Width > 0 && r.Height > 0
+                ? Native.MonitorFromRect(ref r, Native.MONITOR_DEFAULTTONEAREST)
+                : Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONEAREST);
+
+            if (hMon != IntPtr.Zero)
+            {
+                Native.MONITORINFO mi = new Native.MONITORINFO();
+                mi.cbSize = (uint)Marshal.SizeOf(typeof(Native.MONITORINFO));
+                if (Native.GetMonitorInfo(hMon, ref mi))
+                {
+                    if ((gotRect && r.Width >= 200 && r.Height >= 150 && IsFullscreenWindow(hwnd, r, mi.rcMonitor, mi.rcWork)) ||
+                        (gotRaw && rawRect.Width >= 200 && rawRect.Height >= 150 && IsFullscreenWindow(hwnd, rawRect, mi.rcMonitor, mi.rcWork)))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return IsActiveD3DFullscreenForMonitor(hwnd, hMon, cfg);
         }
 
         public static WindowMeta CollectMeta(IntPtr hwnd)
@@ -769,8 +846,27 @@ namespace WindowsTweaks.Animeta
         public static bool IsExcluded(WindowMeta meta, AnimetaConfig cfg)
         {
             if (meta == null || cfg == null) return true;
-            if (cfg.SkipFullscreen && IsFullscreenWindow(meta.Hwnd, meta.FrameRect, meta.MonitorRect))
-                return true;
+            if (cfg.SkipFullscreen)
+            {
+                Native.RECT workRect = default(Native.RECT);
+                if (meta.MonitorHandle != IntPtr.Zero)
+                {
+                    Native.MONITORINFO mi = new Native.MONITORINFO();
+                    mi.cbSize = (uint)Marshal.SizeOf(typeof(Native.MONITORINFO));
+                    if (Native.GetMonitorInfo(meta.MonitorHandle, ref mi))
+                        workRect = mi.rcWork;
+                }
+                Native.RECT rawRect;
+                bool rawFs = meta.Hwnd != IntPtr.Zero && Native.IsWindow(meta.Hwnd) &&
+                             Native.GetWindowRect(meta.Hwnd, out rawRect) &&
+                             IsFullscreenWindow(meta.Hwnd, rawRect, meta.MonitorRect, workRect);
+                if (rawFs ||
+                    IsFullscreenWindow(meta.Hwnd, meta.FrameRect, meta.MonitorRect, workRect) ||
+                    IsActiveD3DFullscreenForMonitor(meta.Hwnd, meta.MonitorHandle, cfg))
+                {
+                    return true;
+                }
+            }
             if (cfg.ExcludedApps == null || cfg.ExcludedApps.Count == 0) return false;
             for (int i = 0; i < cfg.ExcludedApps.Count; i++)
             {
@@ -2253,8 +2349,10 @@ namespace WindowsTweaks.Animeta
                     }
 
                     if (_cfg.Enabled && ((altDown && vk == Native.VK_F4) ||
+                        (altDown && vk == Native.VK_RETURN) ||
                         (ctrlDown && (vk == 0x57 || vk == 0x51)) ||
                         (winDown && vk == Native.VK_DOWN) ||
+                        vk == Native.VK_F11 ||
                         vk == Native.VK_ESCAPE))
                     {
                         if (_captureThreadId != 0)
@@ -2320,6 +2418,21 @@ namespace WindowsTweaks.Animeta
                 eventType == Native.EVENT_OBJECT_HIDE ||
                 eventType == Native.EVENT_OBJECT_DESTROY)
             {
+                if (Native.IsWindow(hwnd) && WindowFilter.IsFullscreenContext(hwnd, _cfg))
+                {
+                    if (eventType == Native.EVENT_SYSTEM_MINIMIZESTART)
+                    {
+                        lock (_minLock) { _minimizedHwnds.Add(hwnd); }
+                    }
+                    else if (eventType == Native.EVENT_OBJECT_DESTROY)
+                    {
+                        TempWindowHideGuard.DropIfDestroyed(hwnd);
+                        lock (_minLock) { _minimizedHwnds.Remove(hwnd); }
+                    }
+                    RemoveCachedSnapshot(hwnd);
+                    TempWindowHideGuard.Restore(hwnd);
+                    return;
+                }
                 if (_engineThreadId != 0)
                     Native.PostThreadMessage(_engineThreadId, Native.WM_APP_WINEVENT, new IntPtr((long)eventType), hwnd);
             }
@@ -2329,7 +2442,13 @@ namespace WindowsTweaks.Animeta
         {
             if (!WindowFilter.IsTrackableWindow(hwnd, _selfGuiHwnd, _selfPid)) return;
             WindowMeta meta = WindowFilter.CollectMeta(hwnd);
-            if (meta == null || WindowFilter.IsExcluded(meta, _cfg)) return;
+            if (meta == null) return;
+            if (WindowFilter.IsExcluded(meta, _cfg))
+            {
+                RemoveCachedSnapshot(hwnd);
+                TempWindowHideGuard.Restore(hwnd);
+                return;
+            }
 
             WindowSnapshot snap = SnapshotCapturer.Capture(hwnd, meta);
             if (snap == null) return;
@@ -2566,14 +2685,18 @@ namespace WindowsTweaks.Animeta
             if (IsRecentlyAnimated(hwnd, 260)) return;
             if (_cfg.MinimizeAnimation == "None") return;
 
-            WindowSnapshot snap = null;
-            if (Native.IsWindow(hwnd) && !Native.IsIconic(hwnd))
+            WindowMeta liveMeta = Native.IsWindow(hwnd) ? WindowFilter.CollectMeta(hwnd) : null;
+            if ((liveMeta != null && WindowFilter.IsExcluded(liveMeta, _cfg)) ||
+                WindowFilter.IsFullscreenContext(hwnd, _cfg))
             {
-                WindowMeta liveMeta = WindowFilter.CollectMeta(hwnd);
-                if (liveMeta != null && !WindowFilter.IsExcluded(liveMeta, _cfg))
-                {
-                    snap = SnapshotCapturer.Capture(hwnd, liveMeta);
-                }
+                RemoveCachedSnapshot(hwnd);
+                return;
+            }
+
+            WindowSnapshot snap = null;
+            if (liveMeta != null && !Native.IsIconic(hwnd))
+            {
+                snap = SnapshotCapturer.Capture(hwnd, liveMeta);
             }
             if (snap == null) snap = GetCachedSnapshot(hwnd);
             if (snap == null || snap.Meta == null || WindowFilter.IsExcluded(snap.Meta, _cfg)) return;
@@ -2601,9 +2724,28 @@ namespace WindowsTweaks.Animeta
             if (IsRecentlyAnimated(hwnd, 260)) return;
             if (IsRecentDesktopSwitch()) return;
 
+            if (Native.IsWindow(hwnd))
+            {
+                if (WindowFilter.IsFullscreenContext(hwnd, _cfg))
+                {
+                    RemoveCachedSnapshot(hwnd);
+                    return;
+                }
+                WindowMeta liveMeta = WindowFilter.CollectMeta(hwnd);
+                if (liveMeta != null && WindowFilter.IsExcluded(liveMeta, _cfg))
+                {
+                    RemoveCachedSnapshot(hwnd);
+                    return;
+                }
+            }
+
             WindowSnapshot snap = GetCachedSnapshot(hwnd);
             if (snap == null || snap.Meta == null) return;
-            if (WindowFilter.IsExcluded(snap.Meta, _cfg)) return;
+            if (WindowFilter.IsExcluded(snap.Meta, _cfg))
+            {
+                RemoveCachedSnapshot(hwnd);
+                return;
+            }
 
             // If window is merely minimized, MINIMIZESTART handles it - skip HIDE
             if (Native.IsWindow(hwnd))
@@ -2651,6 +2793,13 @@ namespace WindowsTweaks.Animeta
 
         private void StartAnimation(IntPtr targetHwnd, WindowSnapshot snap, Native.RECT iconRect, AnimationSlot slot, string presetId, int durationMs, bool hidTarget)
         {
+            if (_cfg.SkipFullscreen &&
+                WindowFilter.IsActiveD3DFullscreenForMonitor(targetHwnd, snap != null && snap.Meta != null ? snap.Meta.MonitorHandle : IntPtr.Zero, _cfg))
+            {
+                if (hidTarget) TempWindowHideGuard.Restore(targetHwnd);
+                return;
+            }
+
             IFrameRenderer renderer = AnimationRendererFactory.Create(slot, presetId);
             if (renderer == null)
             {
