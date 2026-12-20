@@ -10,6 +10,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -26,10 +27,14 @@ namespace WindowsTweaks.Launcher
     internal static class Native
     {
         public const int WH_KEYBOARD_LL = 13;
+        public const int WH_MOUSE_LL = 14;
         public const int WM_KEYDOWN = 0x0100;
         public const int WM_KEYUP = 0x0101;
         public const int WM_SYSKEYDOWN = 0x0104;
         public const int WM_SYSKEYUP = 0x0105;
+        public const int WM_MOUSEMOVE = 0x0200;
+        public const int WM_LBUTTONDOWN = 0x0201;
+        public const int WM_LBUTTONUP = 0x0202;
         public const int WM_SYSCOMMAND = 0x0112;
         public const int WM_QUIT = 0x0012;
 
@@ -90,6 +95,16 @@ namespace WindowsTweaks.Launcher
         {
             public uint vkCode;
             public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
             public uint flags;
             public uint time;
             public IntPtr dwExtraInfo;
@@ -404,6 +419,15 @@ namespace WindowsTweaks.Launcher
 
         [DllImport("user32.dll")]
         public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
         [DllImport("powrprof.dll", SetLastError = true)]
         public static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
@@ -736,11 +760,13 @@ namespace WindowsTweaks.Launcher
         public int AeroReflection = 35;            // 0..100
         public bool PreferDedicatedGpu = true;
         public bool ShowTaskbarPinnedRow = true;
+        public bool ReplaceTaskbarStartButton = false;
+        public bool RunElevated = false;
         public bool AutoCheckUpdates = false;
         public string UpdateTarget = "all";        // all | launcher | shortcuts | workspace
         public List<string> QuickActions = new List<string> { "Lock", "DisplayOff", "TaskManager", "Settings" };
 
-        public const string AppVersion = "1.8.0";
+        public const string AppVersion = "1.9.0";
 
         public LauncherConfig Clone()
         {
@@ -863,6 +889,8 @@ namespace WindowsTweaks.Launcher
             AppendInt(sb, "aeroReflection", cfg.AeroReflection, true);
             AppendBool(sb, "preferDedicatedGpu", cfg.PreferDedicatedGpu, true);
             AppendBool(sb, "showTaskbarPinnedRow", cfg.ShowTaskbarPinnedRow, true);
+            AppendBool(sb, "replaceTaskbarStartButton", cfg.ReplaceTaskbarStartButton, true);
+            AppendBool(sb, "runElevated", cfg.RunElevated, true);
             AppendBool(sb, "autoCheckUpdates", cfg.AutoCheckUpdates, true);
             AppendStr(sb, "updateTarget", cfg.UpdateTarget, true);
 
@@ -1014,6 +1042,8 @@ namespace WindowsTweaks.Launcher
                         case "animateDesktopSwitch": cfg.AnimateDesktopSwitch = b; break;
                         case "preferDedicatedGpu": cfg.PreferDedicatedGpu = b; break;
                         case "showTaskbarPinnedRow": cfg.ShowTaskbarPinnedRow = b; break;
+                        case "replaceTaskbarStartButton": cfg.ReplaceTaskbarStartButton = b; break;
+                        case "runElevated": cfg.RunElevated = b; break;
                         case "autoCheckUpdates": cfg.AutoCheckUpdates = b; break;
                         case "maxResults":
                             if (int.TryParse(tok, out num) && num >= 3 && num <= 15) cfg.MaxResults = num;
@@ -3391,6 +3421,264 @@ namespace WindowsTweaks.Launcher
         }
     }
 
+    internal static class AdminTaskManager
+    {
+        public const string TaskName = "WindowsTweaksLauncher";
+
+        public static bool IsAdminTaskInstalled()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\" + TaskName))
+                {
+                    return k != null;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static string BuildCreateTaskArgs(string exePath, string cfgPath)
+        {
+            string tr = "\\\"" + exePath + "\\\" --daemon \\\"" + cfgPath + "\\\"";
+            return "/Create /F /TN \"" + TaskName + "\" /TR \"" + tr + "\" /SC ONLOGON /RL HIGHEST";
+        }
+
+        private static bool RunSchtasks(string args)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = args,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    p.WaitForExit(8000);
+                    return p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static void InstallAdminTask(string cfgPath)
+        {
+            if (!NativeHostsManager.IsAdministrator()) throw new UnauthorizedAccessException("Administrator required.");
+            string exe = System.IO.Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+            string resolvedCfg = string.IsNullOrEmpty(cfgPath) ? LauncherConfig.DefaultConfigPath() : System.IO.Path.GetFullPath(cfgPath);
+            if (!RunSchtasks(BuildCreateTaskArgs(exe, resolvedCfg)))
+            {
+                throw new InvalidOperationException("Failed to register elevated logon task.");
+            }
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                {
+                    if (k != null) k.DeleteValue(TaskName, false);
+                }
+            }
+            catch { }
+        }
+
+        public static void RemoveAdminTask()
+        {
+            if (!NativeHostsManager.IsAdministrator()) throw new UnauthorizedAccessException("Administrator required.");
+            RunSchtasks("/Delete /TN \"" + TaskName + "\" /F");
+        }
+
+        public static bool RunElevatedAction(string flag, string cfgPath)
+        {
+            if (NativeHostsManager.IsAdministrator())
+            {
+                try
+                {
+                    if (flag == "--install-admin-task") InstallAdminTask(cfgPath);
+                    else if (flag == "--remove-admin-task") RemoveAdminTask();
+                    else if (flag == "--enable-taskbar-admin")
+                    {
+                        InstallAdminTask(cfgPath);
+                        LauncherConfig c = LauncherConfig.LoadOrSeed(cfgPath);
+                        c.RunElevated = true;
+                        c.ReplaceTaskbarStartButton = true;
+                        LauncherConfig.Save(cfgPath, c);
+                    }
+                    return true;
+                }
+                catch { return false; }
+            }
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = Assembly.GetExecutingAssembly().Location;
+                psi.Arguments = string.IsNullOrEmpty(cfgPath) ? flag : (flag + " \"" + cfgPath + "\"");
+                psi.Verb = "runas";
+                psi.UseShellExecute = true;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    p.WaitForExit();
+                    return p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static bool TryRunInstalledTaskNow()
+        {
+            return RunSchtasks("/Run /TN \"" + TaskName + "\"");
+        }
+    }
+
+    internal static class StartButtonTracker
+    {
+        private static volatile Native.RECT[] _trayRects = new Native.RECT[0];
+        private static volatile Native.RECT[] _startRects = new Native.RECT[0];
+        private static readonly AutoResetEvent _wake = new AutoResetEvent(false);
+        private static volatile bool _stopping;
+        private static int _started;
+
+        public static void EnsureStarted()
+        {
+            if (Interlocked.CompareExchange(ref _started, 1, 0) != 0) return;
+            Thread t = new Thread(delegate()
+            {
+                while (!_stopping)
+                {
+                    try { RefreshNow(); } catch { }
+                    _wake.WaitOne();
+                }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+        }
+
+        public static void RequestRefresh()
+        {
+            EnsureStarted();
+            try { _wake.Set(); } catch { }
+        }
+
+        public static void Shutdown()
+        {
+            _stopping = true;
+            try { _wake.Set(); } catch { }
+        }
+
+        public static void SetCustomRectsForTest(Native.RECT[] trays, Native.RECT[] starts)
+        {
+            _trayRects = trays ?? new Native.RECT[0];
+            _startRects = starts ?? new Native.RECT[0];
+        }
+
+        public static bool IsInTray(Native.POINT pt)
+        {
+            return PointInAnyRect(pt, _trayRects);
+        }
+
+        public static bool IsOnStartButton(Native.POINT pt)
+        {
+            return PointInAnyRect(pt, _startRects);
+        }
+
+        public static bool PointInAnyRect(Native.POINT pt, Native.RECT[] rects)
+        {
+            Native.RECT[] snap = rects;
+            if (snap == null) return false;
+            for (int i = 0; i < snap.Length; i++)
+            {
+                Native.RECT r = snap[i];
+                if (pt.x >= r.Left && pt.x <= r.Right && pt.y >= r.Top && pt.y <= r.Bottom)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void RefreshNow()
+        {
+            List<IntPtr> trays = new List<IntPtr>();
+            IntPtr mainTray = Native.FindWindow("Shell_TrayWnd", null);
+            if (mainTray != IntPtr.Zero) trays.Add(mainTray);
+
+            IntPtr sec = IntPtr.Zero;
+            while (true)
+            {
+                sec = Native.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null);
+                if (sec == IntPtr.Zero) break;
+                trays.Add(sec);
+            }
+
+            List<Native.RECT> tRects = new List<Native.RECT>();
+            List<Native.RECT> sRects = new List<Native.RECT>();
+            for (int i = 0; i < trays.Count; i++)
+            {
+                IntPtr tray = trays[i];
+                Native.RECT tr;
+                if (Native.GetWindowRect(tray, out tr) && tr.Right > tr.Left && tr.Bottom > tr.Top)
+                {
+                    tRects.Add(tr);
+                }
+
+                Native.RECT sr;
+                if (TryGetStartRect(tray, out sr))
+                {
+                    sRects.Add(sr);
+                }
+            }
+            _trayRects = tRects.ToArray();
+            _startRects = sRects.ToArray();
+        }
+
+        private static bool TryGetStartRect(IntPtr tray, out Native.RECT rect)
+        {
+            rect = new Native.RECT();
+            try
+            {
+                AutomationElement root = AutomationElement.FromHandle(tray);
+                if (root != null)
+                {
+                    System.Windows.Automation.Condition cond = new OrCondition(
+                        new PropertyCondition(AutomationElement.AutomationIdProperty, "StartButton"),
+                        new PropertyCondition(AutomationElement.NameProperty, "Start"));
+                    AutomationElement el = root.FindFirst(TreeScope.Descendants, cond);
+                    if (el != null)
+                    {
+                        Rect r = el.Current.BoundingRectangle;
+                        if (r.Width > 0 && r.Height > 0 && !double.IsNaN(r.Left) && !double.IsInfinity(r.Width))
+                        {
+                            rect = new Native.RECT
+                            {
+                                Left = (int)Math.Floor(r.Left),
+                                Top = (int)Math.Floor(r.Top),
+                                Right = (int)Math.Ceiling(r.Right),
+                                Bottom = (int)Math.Ceiling(r.Bottom)
+                            };
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                IntPtr startWnd = Native.FindWindowEx(tray, IntPtr.Zero, "Start", null);
+                if (startWnd != IntPtr.Zero && Native.GetWindowRect(startWnd, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top)
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+    }
+
     internal sealed class LauncherSettingsWindow : Window
     {
         private readonly string _configPath;
@@ -3412,6 +3700,8 @@ namespace WindowsTweaks.Launcher
         private CheckBox _disableNativeHostsChk;
         private CheckBox _gpuChk;
         private CheckBox _taskbarRowChk;
+        private CheckBox _taskbarStartChk;
+        private CheckBox _adminChk;
         private CheckBox _autoUpdateChk;
         private ComboBox _posCombo;
         private ComboBox _backdropCombo;
@@ -3507,6 +3797,24 @@ namespace WindowsTweaks.Launcher
             _taskbarRowChk = AddToggleCard(stack, "Show pinned taskbar apps bar above search", "Displays your pinned Windows 11 taskbar apps as a horizontal strip above the search bar.", _cfg.ShowTaskbarPinnedRow);
             _taskbarRowChk.Checked += delegate { if (!_suppressSync) EmitPreview(); };
             _taskbarRowChk.Unchecked += delegate { if (!_suppressSync) EmitPreview(); };
+            _taskbarStartChk = AddToggleCard(stack, "Act as Taskbar Windows Start button", "Left-clicking the Windows Start icon on your taskbar opens COSMIC Launcher (right-click Win+X stays intact).", _cfg.ReplaceTaskbarStartButton);
+            _adminChk = AddToggleCard(stack, "Run Launcher as Administrator (works over Admin windows)", "Runs via an elevated logon task so Win key & taskbar Start button work even over Task Manager and Admin apps (requires UAC).", AdminTaskManager.IsAdminTaskInstalled() || NativeHostsManager.IsAdministrator() || _cfg.RunElevated);
+            _taskbarStartChk.Checked += delegate
+            {
+                if (_suppressSync || _adminChk.IsChecked == true || NativeHostsManager.IsAdministrator()) return;
+                MessageBoxResult rAdmin = MessageBox.Show(
+                    this,
+                    "Enable Administrator mode too?\n\n" +
+                    "With Admin mode enabled, BOTH the Win key and clicking the Taskbar Windows button will still open COSMIC Launcher even when elevated/Admin windows (Task Manager, Admin Terminal, etc.) are focused.\n\n" +
+                    "Click Yes to allow Admin UAC setup on save, or No to replace standard windows only.",
+                    "Enable Admin Mode for Windows Button?",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (rAdmin == MessageBoxResult.Yes)
+                {
+                    _adminChk.IsChecked = true;
+                }
+            };
             _startupChk = AddToggleCard(stack, "Run Launcher at Windows logon", "Starts hidden at 0% idle CPU so the Win key opens it instantly.", IsStartupInstalled());
             _gpuChk = AddToggleCard(stack, "Prefer dedicated GPU (High performance)", "Sets Windows Graphics High Performance (GpuPreference=2) so DWM & Aero glass shaders render on your discrete GPU.", _cfg.PreferDedicatedGpu);
             _autoUpdateChk = AddToggleCard(stack, "Check for updates on startup", "Checks GitHub once asynchronously on daemon start (0% idle CPU).", _cfg.AutoCheckUpdates);
@@ -3936,6 +4244,8 @@ namespace WindowsTweaks.Launcher
             target.EnableWebSearchPrefix = _webChk.IsChecked == true;
             target.EnableSettingsSearch = _settingsSearchChk.IsChecked == true;
             target.ShowTaskbarPinnedRow = _taskbarRowChk != null && _taskbarRowChk.IsChecked == true;
+            target.ReplaceTaskbarStartButton = _taskbarStartChk != null && _taskbarStartChk.IsChecked == true;
+            target.RunElevated = _adminChk != null && _adminChk.IsChecked == true;
             target.AutoCheckUpdates = _autoUpdateChk != null && _autoUpdateChk.IsChecked == true;
             target.UpdateTarget = _updateTargetCombo != null && _updateTargetCombo.SelectedItem != null
                 ? UpdateManager.NormalizeTarget(_updateTargetCombo.SelectedItem.ToString())
@@ -4054,6 +4364,7 @@ namespace WindowsTweaks.Launcher
 
         private static bool IsStartupInstalled()
         {
+            if (AdminTaskManager.IsAdminTaskInstalled()) return true;
             try
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
@@ -4070,23 +4381,54 @@ namespace WindowsTweaks.Launcher
             ApplyFormToConfig(_cfg);
             GpuPreferenceManager.Sync(_cfg.PreferDedicatedGpu);
 
-            LauncherStoreSave(_configPath, _cfg);
+            bool wantAdmin = _adminChk != null && _adminChk.IsChecked == true;
+            bool hadAdminTask = AdminTaskManager.IsAdminTaskInstalled();
+            bool needRestartElevated = false;
 
-            try
+            if (wantAdmin)
             {
-                string exe = Assembly.GetExecutingAssembly().Location;
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                bool okAdmin = AdminTaskManager.RunElevatedAction("--install-admin-task", _configPath);
+                if (!okAdmin)
                 {
-                    if (k != null)
-                    {
-                        if (_startupChk.IsChecked == true)
-                            k.SetValue("WindowsTweaksLauncher", "\"" + exe + "\" --daemon \"" + _configPath + "\"");
-                        else
-                            k.DeleteValue("WindowsTweaksLauncher", false);
-                    }
+                    _cfg.RunElevated = false;
+                    MessageBox.Show(
+                        this,
+                        "Administrator approval was declined or failed; Launcher will continue in standard user mode.",
+                        "Administrator Required",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                else
+                {
+                    _cfg.RunElevated = true;
+                    if (!NativeHostsManager.IsAdministrator()) needRestartElevated = true;
                 }
             }
-            catch { }
+            else
+            {
+                _cfg.RunElevated = false;
+                if (hadAdminTask)
+                {
+                    AdminTaskManager.RunElevatedAction("--remove-admin-task", _configPath);
+                }
+                try
+                {
+                    string exe = Assembly.GetExecutingAssembly().Location;
+                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                    {
+                        if (k != null)
+                        {
+                            if (_startupChk.IsChecked == true)
+                                k.SetValue("WindowsTweaksLauncher", "\"" + exe + "\" --daemon \"" + _configPath + "\"");
+                            else
+                                k.DeleteValue("WindowsTweaksLauncher", false);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            LauncherStoreSave(_configPath, _cfg);
 
             bool wantHostsDisabled = _disableNativeHostsChk != null && _disableNativeHostsChk.IsChecked == true;
             bool currentlyDisabled = NativeHostsManager.IsDisabled();
@@ -4106,6 +4448,10 @@ namespace WindowsTweaks.Launcher
 
             if (_onSaved != null) _onSaved();
             Close();
+            if (needRestartElevated)
+            {
+                LauncherApp.RequestRestartElevated();
+            }
         }
 
         private static void LauncherStoreSave(string path, LauncherConfig cfg)
@@ -4184,7 +4530,9 @@ namespace WindowsTweaks.Launcher
             {
                 ApplyLauncherVisuals();
                 SystemEvents.UserPreferenceChanged += OnThemeChanged;
+                SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
                 SystemEvents.SessionEnding += OnSessionEnding;
+                if (EffectiveConfig.ReplaceTaskbarStartButton) StartButtonTracker.RequestRefresh();
             };
             Activated += delegate
             {
@@ -4246,6 +4594,11 @@ namespace WindowsTweaks.Launcher
         private void OnSessionEnding(object sender, SessionEndingEventArgs e)
         {
             FlushNoteSave();
+        }
+
+        private void OnDisplayChanged(object sender, EventArgs e)
+        {
+            StartButtonTracker.RequestRefresh();
         }
 
         private void BuildUi()
@@ -4444,6 +4797,7 @@ namespace WindowsTweaks.Launcher
                 PositionOnActiveMonitor(true);
                 RefreshResults();
             }
+            if (_cfg != null && _cfg.ReplaceTaskbarStartButton) StartButtonTracker.RequestRefresh();
         }
 
         public void ApplyPreviewConfig(LauncherConfig previewCfg)
@@ -4681,7 +5035,9 @@ namespace WindowsTweaks.Launcher
             _closingForExit = true;
             FlushNoteSave();
             _widgetTimer.Stop();
+            StartButtonTracker.Shutdown();
             SystemEvents.UserPreferenceChanged -= OnThemeChanged;
+            SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             SystemEvents.SessionEnding -= OnSessionEnding;
             if (_settingsWin != null && _settingsWin.IsVisible) _settingsWin.Close();
             Close();
@@ -5144,12 +5500,31 @@ namespace WindowsTweaks.Launcher
         private static Dispatcher _uiDispatcher;
         private static uint _hookThreadId;
         private static IntPtr _kbdHook = IntPtr.Zero;
+        private static IntPtr _mouseHook = IntPtr.Zero;
         private static Native.HookProc _kbdProcDelegate;
+        private static Native.HookProc _mouseProcDelegate;
+        private static volatile bool _restartElevatedAfterExit;
 
         // Hook thread state
         private static bool _lWinDown, _rWinDown;
         private static bool _winShortcutUsed;
         private static int _winDownTick;
+        private static bool _wasInTray;
+        private static int _lastTrayRefreshTick;
+        private static bool _swallowStartMouseUp;
+
+        public static void RequestRestartElevated()
+        {
+            _restartElevatedAfterExit = true;
+            if (_uiDispatcher != null)
+            {
+                _uiDispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (_launcher != null) _launcher.ShutdownCleanly();
+                    if (Application.Current != null) Application.Current.Shutdown();
+                }));
+            }
+        }
 
         private static EventWaitHandle CreateUserEvent(string name)
         {
@@ -5193,6 +5568,7 @@ namespace WindowsTweaks.Launcher
                 {
                     SystemProviders.GetInstalledApps(true);
                     SystemProviders.GetTaskbarPinnedApps();
+                    if (earlyCfg.ReplaceTaskbarStartButton) StartButtonTracker.RequestRefresh();
                     if (earlyCfg.AutoCheckUpdates)
                     {
                         string lVer, err;
@@ -5214,6 +5590,8 @@ namespace WindowsTweaks.Launcher
 
                     _kbdProcDelegate = KeyboardHookCallback;
                     _kbdHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _kbdProcDelegate, Native.GetModuleHandle(null), 0);
+                    _mouseProcDelegate = MouseHookCallback;
+                    _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProcDelegate, Native.GetModuleHandle(null), 0);
                     hookReady.Set();
 
                     Native.MSG msg;
@@ -5226,6 +5604,11 @@ namespace WindowsTweaks.Launcher
                     {
                         Native.UnhookWindowsHookEx(_kbdHook);
                         _kbdHook = IntPtr.Zero;
+                    }
+                    if (_mouseHook != IntPtr.Zero)
+                    {
+                        Native.UnhookWindowsHookEx(_mouseHook);
+                        _mouseHook = IntPtr.Zero;
                     }
                 });
                 hookThread.IsBackground = true;
@@ -5283,8 +5666,62 @@ namespace WindowsTweaks.Launcher
                     Native.PostThreadMessage(_hookThreadId, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
                     hookThread.Join(800);
                 }
-                return 0;
             }
+            if (_restartElevatedAfterExit)
+            {
+                _restartElevatedAfterExit = false;
+                AdminTaskManager.TryRunInstalledTaskNow();
+            }
+            return 0;
+        }
+
+        private static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _launcher != null && _launcher.CurrentConfig.ReplaceTaskbarStartButton)
+            {
+                Native.MSLLHOOKSTRUCT ms = (Native.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(Native.MSLLHOOKSTRUCT));
+                if ((ms.flags & 1) == 0)
+                {
+                    int msg = wParam.ToInt32();
+                    if (msg == Native.WM_MOUSEMOVE)
+                    {
+                        bool inTray = StartButtonTracker.IsInTray(ms.pt);
+                        if (!inTray)
+                        {
+                            _wasInTray = false;
+                        }
+                        else if (!_wasInTray || Math.Abs(Environment.TickCount - _lastTrayRefreshTick) > 450)
+                        {
+                            _wasInTray = true;
+                            _lastTrayRefreshTick = Environment.TickCount;
+                            StartButtonTracker.RequestRefresh();
+                        }
+                    }
+                    else if (msg == Native.WM_LBUTTONDOWN)
+                    {
+                        if (StartButtonTracker.IsOnStartButton(ms.pt))
+                        {
+                            _swallowStartMouseUp = true;
+                            StartButtonTracker.RequestRefresh();
+                            if (_uiDispatcher != null)
+                            {
+                                _uiDispatcher.BeginInvoke(new Action(delegate { _launcher.ToggleLauncher(); }));
+                            }
+                            return (IntPtr)1;
+                        }
+                        if (StartButtonTracker.IsInTray(ms.pt))
+                        {
+                            StartButtonTracker.RequestRefresh();
+                        }
+                    }
+                    else if (msg == Native.WM_LBUTTONUP && _swallowStartMouseUp)
+                    {
+                        _swallowStartMouseUp = false;
+                        return (IntPtr)1;
+                    }
+                }
+            }
+            return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
 
         private static void SendMaskAndWinUp(ushort winVk)
@@ -5449,6 +5886,41 @@ namespace WindowsTweaks.Launcher
                 catch (System.Security.SecurityException) { return 5; }
                 catch { return 1; }
             }
+            if (cmd == "--install-admin-task")
+            {
+                try
+                {
+                    AdminTaskManager.InstallAdminTask(args.Length > 1 ? args[1] : null);
+                    return 0;
+                }
+                catch (UnauthorizedAccessException) { return 5; }
+                catch { return 1; }
+            }
+            if (cmd == "--remove-admin-task")
+            {
+                try
+                {
+                    AdminTaskManager.RemoveAdminTask();
+                    return 0;
+                }
+                catch (UnauthorizedAccessException) { return 5; }
+                catch { return 1; }
+            }
+            if (cmd == "--enable-taskbar-admin")
+            {
+                try
+                {
+                    string cPath = args.Length > 1 ? args[1] : LauncherConfig.DefaultConfigPath();
+                    AdminTaskManager.InstallAdminTask(cPath);
+                    LauncherConfig c = LauncherConfig.LoadOrSeed(cPath);
+                    c.RunElevated = true;
+                    c.ReplaceTaskbarStartButton = true;
+                    LauncherConfig.Save(cPath, c);
+                    return 0;
+                }
+                catch (UnauthorizedAccessException) { return 5; }
+                catch { return 1; }
+            }
             if (cmd == "--check-update")
             {
                 if (!Console.IsOutputRedirected) Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
@@ -5475,8 +5947,8 @@ namespace WindowsTweaks.Launcher
                 string cfgPath = args.Length > 1 ? args[1] : LauncherConfig.DefaultConfigPath();
                 LauncherConfig cfg = LauncherConfig.LoadOrSeed(cfgPath);
                 bool hostsDisabled = NativeHostsManager.IsDisabled();
-                Console.WriteLine(string.Format("running={0};replaceStart={1};leftWidget={2};rightWidget={3};hostsDisabled={4};gpuPref={5};config={6}",
-                    running, cfg.ReplaceStartMenu, cfg.LeftWidget, cfg.RightWidget, hostsDisabled, cfg.PreferDedicatedGpu, cfgPath));
+                Console.WriteLine(string.Format("running={0};replaceStart={1};taskbarBtn={2};admin={3};leftWidget={4};rightWidget={5};hostsDisabled={6};gpuPref={7};config={8}",
+                    running, cfg.ReplaceStartMenu, cfg.ReplaceTaskbarStartButton, NativeHostsManager.IsAdministrator(), cfg.LeftWidget, cfg.RightWidget, hostsDisabled, cfg.PreferDedicatedGpu, cfgPath));
                 return running ? 0 : 1;
             }
             return 2;

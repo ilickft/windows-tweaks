@@ -101,12 +101,22 @@ function Start-Daemon {
     $null = Invoke-Build
     $startArgs = @('--daemon', "`"$ConfigPath`"")
     if ($Elevated) {
-        Start-Process -FilePath $ExePath -ArgumentList $startArgs -Verb RunAs -WindowStyle Hidden
+        $startedViaTask = $false
+        try {
+            $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+            if ($null -ne $t -and $t.Principal.RunLevel -eq 'Highest') {
+                Start-ScheduledTask -TaskName $TaskName
+                $startedViaTask = $true
+            }
+        } catch { }
+        if (-not $startedViaTask) {
+            Start-Process -FilePath $ExePath -ArgumentList $startArgs -Verb RunAs -WindowStyle Hidden
+        }
     } else {
         Start-Process -FilePath $ExePath -ArgumentList $startArgs -WindowStyle Hidden
     }
 
-    for ($i = 0; $i -lt 20; $i++) {
+    for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 50
         $procs = @(Get-DaemonProcesses)
         if ($procs.Count -gt 0) {
@@ -150,7 +160,7 @@ function Stop-Daemon {
     if (Test-Path -LiteralPath $ExePath) {
         $res = Invoke-ExeSync -Arguments @('--stop')
         if ($res.ExitCode -eq 0) {
-            for ($i = 0; $i -lt 20; $i++) {
+            for ($i = 0; $i -lt 30; $i++) {
                 if (@(Get-DaemonProcesses).Count -eq 0) {
                     Write-Host "workspace stopped." -ForegroundColor Green
                     return
@@ -160,9 +170,18 @@ function Stop-Daemon {
         }
     }
 
+    $elevatedPids = @()
     foreach ($p in @(Get-DaemonProcesses)) {
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-        try { $p.WaitForExit(1000) | Out-Null } catch {}
+        try {
+            Stop-Process -Id $p.Id -Force -ErrorAction Stop
+            $p.WaitForExit(1000) | Out-Null
+        } catch {
+            $elevatedPids += $p.Id
+        }
+    }
+    if ($elevatedPids.Count -gt 0) {
+        $killArgs = ($elevatedPids | ForEach-Object { "/PID $_" }) -join ' '
+        try { $null = Start-Process -FilePath 'taskkill.exe' -ArgumentList "/F $killArgs" -Verb RunAs -Wait -PassThru -WindowStyle Hidden } catch { }
     }
     Write-Host "workspace stopped." -ForegroundColor Green
 }

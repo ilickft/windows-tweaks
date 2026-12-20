@@ -105,7 +105,14 @@ if (-not (Test-Path -LiteralPath $localVerFile) -and -not [string]::IsNullOrEmpt
     if (Test-Path -LiteralPath $candidateVer) { $localVerFile = $candidateVer }
 }
 
-$localVerStr = if (Test-Path -LiteralPath $localVerFile) { (Get-Content -LiteralPath $localVerFile -Raw).Trim() } else { 'not installed' }
+$hasPre180Install = (-not (Test-Path -LiteralPath $localVerFile)) -and ((Test-Path -LiteralPath (Join-Path $Dir 'apps\launcher.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\shortcuts.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\workspace.exe')))
+$localVerStr = if (Test-Path -LiteralPath $localVerFile) {
+    (Get-Content -LiteralPath $localVerFile -Raw).Trim()
+} elseif ($hasPre180Install) {
+    'installed (pre-1.8.0)'
+} else {
+    'not installed'
+}
 $remoteVerStr = $null
 try {
     $remoteVerStr = (Invoke-WebRequest -Uri "$repoRawBase/VERSION" -UseBasicParsing -TimeoutSec 15).Content.Trim()

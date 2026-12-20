@@ -104,9 +104,7 @@ function Invoke-Build {
     }
 
     if ($Force -or (Test-NeedsCompile -OutExe $GuiExe -Sources @($CommonSource, $GuiSource))) {
-        if (@(Get-GuiProcesses).Count -gt 0) {
-            throw "shortcuts GUI is currently open. Close the window first before rebuilding."
-        }
+        Stop-Gui
         $out2 = & $csc /nologo /target:winexe /optimize+ "/platform:$platform" "/lib:$wpfDir" `
             /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll `
             "/out:$GuiExe" $CommonSource $GuiSource 2>&1
@@ -149,12 +147,22 @@ function Start-Daemon {
     $null = Invoke-Build
     $startArgs = @('--daemon', "`"$ConfigPath`"")
     if ($Elevated) {
-        Start-Process -FilePath $DaemonExe -ArgumentList $startArgs -Verb RunAs -WindowStyle Hidden
+        $startedViaTask = $false
+        try {
+            $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+            if ($null -ne $t -and $t.Principal.RunLevel -eq 'Highest') {
+                Start-ScheduledTask -TaskName $TaskName
+                $startedViaTask = $true
+            }
+        } catch { }
+        if (-not $startedViaTask) {
+            Start-Process -FilePath $DaemonExe -ArgumentList $startArgs -Verb RunAs -WindowStyle Hidden
+        }
     } else {
         Start-Process -FilePath $DaemonExe -ArgumentList $startArgs -WindowStyle Hidden
     }
 
-    for ($i = 0; $i -lt 20; $i++) {
+    for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 50
         $procs = @(Get-DaemonProcesses)
         if ($procs.Count -gt 0) {
@@ -165,7 +173,40 @@ function Start-Daemon {
     Write-Warning "shortcuts daemon was launched, but its process was not detected immediately."
 }
 
+function Stop-ElevatedPids {
+    param([int[]]$Pids)
+    if (-not $Pids -or $Pids.Count -eq 0) { return }
+    $killArgs = ($Pids | ForEach-Object { "/PID $_" }) -join ' '
+    try {
+        $p = Start-Process -FilePath 'taskkill.exe' -ArgumentList "/F $killArgs" -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+        $null = $p
+    } catch { }
+}
+
+function Stop-Gui {
+    $guis = @(Get-GuiProcesses)
+    if ($guis.Count -eq 0) { return }
+    foreach ($g in $guis) {
+        try { $null = $g.CloseMainWindow() } catch { }
+    }
+    for ($i = 0; $i -lt 12; $i++) {
+        if (@(Get-GuiProcesses).Count -eq 0) { return }
+        Start-Sleep -Milliseconds 50
+    }
+    $elevatedPids = @()
+    foreach ($g in @(Get-GuiProcesses)) {
+        try {
+            Stop-Process -Id $g.Id -Force -ErrorAction Stop
+            $g.WaitForExit(800) | Out-Null
+        } catch {
+            $elevatedPids += $g.Id
+        }
+    }
+    if ($elevatedPids.Count -gt 0) { Stop-ElevatedPids -Pids $elevatedPids }
+}
+
 function Stop-Daemon {
+    Stop-Gui
     $procs = @(Get-DaemonProcesses)
     if ($procs.Count -eq 0) {
         Write-Host "shortcuts daemon is not running." -ForegroundColor Yellow
@@ -175,7 +216,7 @@ function Stop-Daemon {
     if (Test-Path -LiteralPath $DaemonExe) {
         $res = Invoke-DaemonSync -Arguments @('--stop')
         if ($res.ExitCode -eq 0) {
-            for ($i = 0; $i -lt 20; $i++) {
+            for ($i = 0; $i -lt 30; $i++) {
                 if (@(Get-DaemonProcesses).Count -eq 0) {
                     Write-Host "shortcuts daemon stopped." -ForegroundColor Green
                     return
@@ -185,10 +226,16 @@ function Stop-Daemon {
         }
     }
 
+    $elevatedPids = @()
     foreach ($p in @(Get-DaemonProcesses)) {
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-        try { $p.WaitForExit(1000) | Out-Null } catch {}
+        try {
+            Stop-Process -Id $p.Id -Force -ErrorAction Stop
+            $p.WaitForExit(1000) | Out-Null
+        } catch {
+            $elevatedPids += $p.Id
+        }
     }
+    if ($elevatedPids.Count -gt 0) { Stop-ElevatedPids -Pids $elevatedPids }
     Write-Host "shortcuts daemon stopped." -ForegroundColor Green
 }
 

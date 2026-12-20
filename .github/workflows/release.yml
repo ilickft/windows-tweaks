@@ -34,6 +34,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $scripts = @(
             'install.ps1',
+            'update.ps1',
             'tweaks\workspace\workspace.ps1',
             'tweaks\shortcuts\shortcuts.ps1',
             'tweaks\launcher\launcher.ps1'
@@ -109,8 +110,8 @@ jobs:
 
           Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe', 'release-assets\launcher.exe' "$stage\apps\" -Force
           Copy-Item 'tweaks\workspace\workspace.ini' "$stage\config\workspace.ini" -Force
-          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1', 'tweaks\launcher\launcher.cs', 'tweaks\launcher\launcher.ps1' "$stage\scripts\" -Force
-          Copy-Item 'README.md' "$stage\README.md" -Force
+          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1', 'tweaks\launcher\launcher.cs', 'tweaks\launcher\launcher.ps1', 'update.ps1' "$stage\scripts\" -Force
+          Copy-Item 'README.md', 'VERSION' "$stage\" -Force
 
           Compress-Archive -Path "$stage\*" -DestinationPath 'release-assets\windows-tweaks-portable.zip' -Force
 

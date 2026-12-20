@@ -104,7 +104,7 @@ See [tweaks/workspace/README.md](tweaks/workspace/README.md) for full configurat
 
 ### `launcher` — COSMIC-Style Start Menu Launcher
 
-- **`Win` key tap** — Opens or closes the floating COSMIC Launcher (`Win + E`, `Win + 1..9`, etc. continue to work normally)
+- **`Win` key tap & Taskbar Start Button** — Opens or closes the floating COSMIC Launcher (`Win + E`, `Win + 1..9`, and right-click `Win+X` continue to work normally; optional Admin mode makes it work even over elevated windows)
 - **Horizontal Pinned Taskbar Bar** — Shows your pinned Windows 11 taskbar apps in a top horizontal strip above the search bar (enabled by default; toggleable in Settings)
 - **`Ctrl + 1..9`** — Focus/restore result `#1..#9` (shows open & **minimized** windows first when the search bar is empty)
 - **`=math` / `>cmd` / `?query`** — Inline calculator, PowerShell runner, or default-browser web search

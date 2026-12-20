@@ -160,6 +160,14 @@ function Invoke-WindowsTweaksInstall {
         Unblock-File -LiteralPath $Destination -ErrorAction SilentlyContinue
     }
 
+    function Test-IsElevatedTask {
+        param([string]$TaskName)
+        try {
+            $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+            return ($null -ne $t -and $t.Principal.RunLevel -eq 'Highest')
+        } catch { return $false }
+    }
+
     $installWs = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'workspace')
     $installSc = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'shortcuts')
     $installLa = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'launcher')
@@ -194,6 +202,7 @@ function Invoke-WindowsTweaksInstall {
     }
 
     if ($installWs) {
+        $wsWasElevated = $UseElevated -or (Test-IsElevatedTask 'WindowsTweaksWorkspace')
         if (Test-Path -LiteralPath $wsScript) {
             try { & $wsScript stop | Out-Null } catch { }
         }
@@ -212,13 +221,14 @@ function Invoke-WindowsTweaksInstall {
         & $wsScript build
 
         if ($SkipStartup) {
-            if ($UseElevated) { & $wsScript start -Elevated } else { & $wsScript start }
+            if ($wsWasElevated) { & $wsScript start -Elevated } else { & $wsScript start }
         } else {
-            if ($UseElevated) { & $wsScript install -Elevated } else { & $wsScript install }
+            if ($wsWasElevated) { & $wsScript install -Elevated } else { & $wsScript install }
         }
     }
 
     if ($installSc) {
+        $scWasElevated = $UseElevated -or (Test-IsElevatedTask 'WindowsTweaksShortcuts')
         if (Test-Path -LiteralPath $scScript) {
             try { & $scScript stop | Out-Null } catch { }
         }
@@ -233,9 +243,9 @@ function Invoke-WindowsTweaksInstall {
         & $scScript build
 
         if ($SkipStartup) {
-            if ($UseElevated) { & $scScript start -Elevated } else { & $scScript start }
+            if ($scWasElevated) { & $scScript start -Elevated } else { & $scScript start }
         } else {
-            if ($UseElevated) { & $scScript install -Elevated } else { & $scScript install }
+            if ($scWasElevated) { & $scScript install -Elevated } else { & $scScript install }
         }
 
         if ($LaunchGui) {
@@ -244,7 +254,9 @@ function Invoke-WindowsTweaksInstall {
     }
 
     if ($installLa) {
-        if (Test-Path -LiteralPath $laScript) {
+        $laAlreadyInstalled = Test-Path -LiteralPath $laScript
+        $laWasElevated = $UseElevated -or (Test-IsElevatedTask 'WindowsTweaksLauncher')
+        if ($laAlreadyInstalled) {
             try { & $laScript stop | Out-Null } catch { }
         }
         Write-Host "[launcher] Fetching files & compiling COSMIC launcher..." -ForegroundColor Yellow
@@ -255,13 +267,14 @@ function Invoke-WindowsTweaksInstall {
         Set-Content -LiteralPath (Join-Path $binDir 'launcher.cmd') -Value $laCmd -Encoding Ascii
         & $laScript build
 
+        $tbBtnMode = if ($laAlreadyInstalled) { 'no' } else { 'ask' }
         if ($SkipStartup) {
-            if ($UseElevated) { & $laScript start -Elevated } else { & $laScript start }
+            if ($laWasElevated) { & $laScript start -Elevated } else { & $laScript start }
         } else {
-            if ($UseElevated) {
-                & $laScript install -Elevated -DisableSystemHosts $HostDisableMode
+            if ($laWasElevated) {
+                & $laScript install -Elevated -DisableSystemHosts $HostDisableMode -TaskbarStartButton no
             } else {
-                & $laScript install -DisableSystemHosts $HostDisableMode
+                & $laScript install -DisableSystemHosts $HostDisableMode -TaskbarStartButton $tbBtnMode
             }
         }
     }

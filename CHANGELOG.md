@@ -3,6 +3,18 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.9.0 — Taskbar Windows Button Replacement, Admin-Window Support & Updater Fixes
+
+### Added
+- **Taskbar Windows Start Button Replacement (`launcher`)**: Optional **Act as Taskbar Windows Start button** (`replaceTaskbarStartButton`) using a zero-idle-CPU `WH_MOUSE_LL` hook + UI Automation `StartButtonTracker` so left-clicking the Windows taskbar logo opens COSMIC Launcher instead of the Windows Start Menu while preserving right-click (`Win+X`).
+- **Administrator / UIPI Mode (`even when in admin`)**: Added **Run Launcher as Administrator** toggle (`runElevated`, `--install-admin-task` / `--remove-admin-task` / `--enable-taskbar-admin`) plus interactive prompts during `launcher install` and Settings toggle so `Win`-key tap and Taskbar Start button replacement work even when Admin windows (Task Manager, Admin Terminal, etc.) are focused.
+
+### Fixed
+- **Fixed Updater Failure With Open `shortcuts-ui.exe` GUI & Admin Daemons**:
+  - `shortcuts.ps1` now automatically closes open `shortcuts-ui.exe` windows cleanly (`Stop-Gui` inside `Stop-Daemon` and `Invoke-Build`) instead of aborting `update.ps1` / `install.ps1` rebuilds.
+  - Added elevated PID fallback (`taskkill`) in `Stop-Daemon` across `shortcuts.ps1`, `workspace.ps1`, and `launcher.ps1`, and automatic preservation of existing `-Elevated` Scheduled Tasks (`RunLevel Highest`) across `install.ps1` / `update.ps1` updates.
+  - Updated `update.ps1` to recognize existing pre-`1.8.0` installations instead of reporting `not installed`, and included `update.ps1` + `VERSION` in CI release staging/validation.
+
 ## v1.8.0 — Horizontal Taskbar Pinned Strip, Custom Quick Actions & One-Line Repo Updater
 
 ### Added

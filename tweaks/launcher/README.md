@@ -4,7 +4,7 @@ Replaces the Windows Start Menu solo `Win`-key tap with a fast **Pop!_OS COSMIC-
 
 ## Highlights
 
-- **Replaces Start Menu (`Win` solo tap) at 0% idle CPU:** A dedicated `WH_KEYBOARD_LL` hook thread sleeps in `GetMessage()`, while the hidden WPF overlay runs zero background timers when closed.
+- **Replaces Start Menu (`Win` solo tap & optional Taskbar Start icon) at 0% idle CPU:** A dedicated `WH_KEYBOARD_LL` + optional `WH_MOUSE_LL` hook thread sleeps in `GetMessage()`, while the hidden WPF overlay runs zero background timers when closed. Optional **Run as Administrator** mode lets `Win`-tap and Taskbar button replacement work even over elevated/Admin windows.
 - **Open & Minimized Windows (`Ctrl + 1..9`):** With an empty search bar, displays currently open windows — **including minimized windows** and windows on other Virtual Desktops — numbered `Ctrl+1` through `Ctrl+9`. Pressing `Ctrl+1..9` unminimizes, switches Virtual Desktop if needed, and focuses the window immediately.
 - **Fast Unified Search:** Searches open windows, **Windows Settings pages** (e.g. `wifi`, `bluetooth`, `display`, `sound`, `dark mode`, `windows update`, `startup`, `device manager`), and all installed apps (`shell:AppsFolder` — Win32 + Microsoft Store/UWP), plus:
   - `=` or math expression (e.g. `= 128 * 16` or `2+2*5`) → inline calculator (`Enter` / `Ctrl+1` copies result)

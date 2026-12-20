@@ -22,7 +22,10 @@ param(
     [switch]$Elevated,
 
     [ValidateSet('ask', 'yes', 'no')]
-    [string]$DisableSystemHosts = 'ask'
+    [string]$DisableSystemHosts = 'ask',
+
+    [ValidateSet('ask', 'yes', 'no')]
+    [string]$TaskbarStartButton = 'ask'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -90,7 +93,7 @@ function Invoke-Build {
     $wpfDir = Join-Path (Split-Path -Parent $csc) 'WPF'
     $platform = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
     $output = & $csc /nologo /target:winexe /optimize+ "/platform:$platform" "/lib:$wpfDir" `
-        /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Drawing.dll `
+        /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Drawing.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll `
         "/out:$ExePath" $SourcePath 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Compilation failed:`n$($output -join "`n")"
@@ -130,12 +133,22 @@ function Start-Daemon {
     $null = Invoke-Build
     $startArgs = @('--daemon', "`"$ConfigPath`"")
     if ($Elevated) {
-        Start-Process -FilePath $ExePath -ArgumentList $startArgs -Verb RunAs -WindowStyle Hidden
+        $startedViaTask = $false
+        try {
+            $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+            if ($null -ne $t -and $t.Principal.RunLevel -eq 'Highest') {
+                Start-ScheduledTask -TaskName $TaskName
+                $startedViaTask = $true
+            }
+        } catch { }
+        if (-not $startedViaTask) {
+            Start-Process -FilePath $ExePath -ArgumentList $startArgs -Verb RunAs -WindowStyle Hidden
+        }
     } else {
         Start-Process -FilePath $ExePath -ArgumentList $startArgs -WindowStyle Hidden
     }
 
-    for ($i = 0; $i -lt 20; $i++) {
+    for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 50
         $procs = @(Get-DaemonProcesses)
         if ($procs.Count -gt 0) {
@@ -156,7 +169,7 @@ function Stop-Daemon {
     if (Test-Path -LiteralPath $ExePath) {
         $res = Invoke-ExeSync -Arguments @('--stop')
         if ($res.ExitCode -eq 0) {
-            for ($i = 0; $i -lt 20; $i++) {
+            for ($i = 0; $i -lt 30; $i++) {
                 if (@(Get-DaemonProcesses).Count -eq 0) {
                     Write-Host "launcher stopped." -ForegroundColor Green
                     return
@@ -166,9 +179,18 @@ function Stop-Daemon {
         }
     }
 
+    $elevatedPids = @()
     foreach ($p in @(Get-DaemonProcesses)) {
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-        try { $p.WaitForExit(1000) | Out-Null } catch {}
+        try {
+            Stop-Process -Id $p.Id -Force -ErrorAction Stop
+            $p.WaitForExit(1000) | Out-Null
+        } catch {
+            $elevatedPids += $p.Id
+        }
+    }
+    if ($elevatedPids.Count -gt 0) {
+        $killArgs = ($elevatedPids | ForEach-Object { "/PID $_" }) -join ' '
+        try { $null = Start-Process -FilePath 'taskkill.exe' -ArgumentList "/F $killArgs" -Verb RunAs -Wait -PassThru -WindowStyle Hidden } catch { }
     }
     Write-Host "launcher stopped." -ForegroundColor Green
 }
@@ -227,14 +249,14 @@ function Test-NativeHostsDisabled {
 }
 
 function Invoke-ElevatedHostToggle {
-    param([Parameter(Mandatory=$true)][string]$ArgFlag)
+    param([Parameter(Mandatory=$true)][string[]]$ArgList)
     $null = Invoke-Build
     if (Test-IsAdmin) {
-        $res = Invoke-ExeSync -Arguments @($ArgFlag)
+        $res = Invoke-ExeSync -Arguments $ArgList
         return ($res.ExitCode -eq 0)
     }
     try {
-        $p = Start-Process -FilePath $ExePath -ArgumentList @($ArgFlag) -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+        $p = Start-Process -FilePath $ExePath -ArgumentList $ArgList -Verb RunAs -Wait -PassThru -WindowStyle Hidden
         return ($null -ne $p -and $p.ExitCode -eq 0)
     } catch {
         return $false
@@ -276,10 +298,34 @@ function Install-Startup {
     }
 
     if ($wantDisable) {
-        if (Invoke-ElevatedHostToggle -ArgFlag '--disable-native-hosts') {
+        if (Invoke-ElevatedHostToggle -ArgList @('--disable-native-hosts')) {
             Write-Host "Killed and disabled SearchHost.exe & StartMenuExperienceHost.exe." -ForegroundColor Green
         } else {
             Write-Warning "Administrator prompt was cancelled or failed; native Start/Search hosts remain enabled."
+        }
+    }
+
+    $wantTaskbarBtn = $false
+    if ($TaskbarStartButton -eq 'yes') {
+        $wantTaskbarBtn = $true
+    } elseif ($TaskbarStartButton -eq 'ask' -and (-not $Elevated)) {
+        if ([Environment]::UserInteractive -and (-not [Console]::IsInputRedirected)) {
+            Write-Host ""
+            Write-Host "Optional (requires Administrator UAC prompt):" -ForegroundColor Yellow
+            Write-Host "  Make clicking the Taskbar Windows Start button open COSMIC Launcher AND work even over Admin windows?"
+            Write-Host "  (Right-click Win+X quick menu stays intact; runs elevated logon task with RunLevel Highest.)"
+            $ansBtn = Read-Host "Enable Taskbar Windows button + Admin support? [y/N]"
+            if ($ansBtn -match '^(y|yes)$') { $wantTaskbarBtn = $true }
+        }
+    }
+
+    if ($wantTaskbarBtn) {
+        $okBtn = Invoke-ElevatedHostToggle -ArgList @('--enable-taskbar-admin', "`"$ConfigPath`"")
+        if ($okBtn) {
+            $script:Elevated = $true
+            Write-Host "Enabled Taskbar Windows button replacement + Admin logon task." -ForegroundColor Green
+        } else {
+            Write-Warning "Administrator prompt was cancelled; Taskbar Start button override was not enabled."
         }
     }
 }
@@ -365,7 +411,7 @@ switch ($Action.ToLowerInvariant()) {
     'install' { Install-Startup; Start-Daemon }
     'uninstall' { Uninstall-Startup }
     'disable-hosts' {
-        if (Invoke-ElevatedHostToggle -ArgFlag '--disable-native-hosts') {
+        if (Invoke-ElevatedHostToggle -ArgList @('--disable-native-hosts')) {
             Write-Host "Killed and disabled SearchHost.exe & StartMenuExperienceHost.exe." -ForegroundColor Green
         } else {
             Write-Warning "Administrator prompt was cancelled or failed."
@@ -373,7 +419,7 @@ switch ($Action.ToLowerInvariant()) {
         }
     }
     'enable-hosts' {
-        if (Invoke-ElevatedHostToggle -ArgFlag '--enable-native-hosts') {
+        if (Invoke-ElevatedHostToggle -ArgList @('--enable-native-hosts')) {
             Write-Host "Re-enabled SearchHost.exe & StartMenuExperienceHost.exe." -ForegroundColor Green
         } else {
             Write-Warning "Administrator prompt was cancelled or failed."
