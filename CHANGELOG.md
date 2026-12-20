@@ -3,6 +3,13 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.11.1 — Prevent Minimized Apps From Popping Open on Desktop Switch
+
+### Fixed
+- **Minimized Apps Auto-Restoring on Desktop Switch (`workspace`, `animeta`)**:
+  - Updated `workspace` (`RestoreFocusOnDesktop`, `ForceForeground`, and `RecordCurrentFocus` in `workspace.cs`) so focus restoration skips minimized (`IsIconic`) and app-cloaked (`DWMWA_CLOAKED`) windows instead of calling `ShowWindow(SW_RESTORE)` on them when switching desktops, while still counting minimized windows as occupying their virtual desktop for `prune_empty`.
+  - Added explicit `IsIconic` guards to `WindowFilter.IsFastOpenCandidate` and `WindowFilter.IsTrackableWindow` in `animeta-engine.cs`.
+
 ## v1.11.0 — Animeta 400ms Default Speed, Bounded Sliders & Custom Speed Support
 
 ### Changed

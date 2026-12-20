@@ -630,7 +630,7 @@ namespace WindowsTweaks.Animeta
         public static bool IsFastOpenCandidate(IntPtr hwnd, IntPtr selfGuiHwnd, uint selfPid, AnimetaConfig cfg)
         {
             if (hwnd == IntPtr.Zero || hwnd == selfGuiHwnd || !Native.IsWindow(hwnd)) return false;
-            if (!Native.IsWindowVisible(hwnd)) return false;
+            if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return false;
             if (hwnd == Native.GetShellWindow()) return false;
 
             uint pid = 0;
@@ -665,7 +665,7 @@ namespace WindowsTweaks.Animeta
         public static bool IsTrackableWindow(IntPtr hwnd, IntPtr selfGuiHwnd, uint selfPid)
         {
             if (hwnd == IntPtr.Zero || hwnd == selfGuiHwnd || !Native.IsWindow(hwnd)) return false;
-            if (!Native.IsWindowVisible(hwnd)) return false;
+            if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return false;
             if (hwnd == Native.GetShellWindow()) return false;
 
             if (selfPid != 0)

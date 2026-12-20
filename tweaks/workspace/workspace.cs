@@ -855,7 +855,7 @@ namespace WorkspaceManager
         private void RecordCurrentFocus(Guid currentId)
         {
             IntPtr fg = Native.GetForegroundWindow();
-            if (fg == IntPtr.Zero || IsShellOrIgnoredWindow(fg)) return;
+            if (fg == IntPtr.Zero || Native.IsIconic(fg) || IsShellOrIgnoredWindow(fg)) return;
             if (_publicVdMgr != null)
             {
                 Guid wDesk;
@@ -1004,11 +1004,25 @@ namespace WorkspaceManager
             }
         }
 
+        private bool IsFocusableUserWindowOnDesktop(IntPtr hwnd, Guid desktopId)
+        {
+            if (!IsUserWindowOnDesktop(hwnd, desktopId)) return false;
+            if (Native.IsIconic(hwnd)) return false;
+
+            int cloaked = 0;
+            if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 &&
+                (cloaked & 1) != 0)
+            {
+                return false;
+            }
+            return true;
+        }
+
         private void RestoreFocusOnDesktop(Guid targetId, IntPtr preferredHwnd)
         {
             IntPtr candidate = IntPtr.Zero;
 
-            if (preferredHwnd != IntPtr.Zero && IsUserWindowOnDesktop(preferredHwnd, targetId))
+            if (preferredHwnd != IntPtr.Zero && IsFocusableUserWindowOnDesktop(preferredHwnd, targetId))
             {
                 candidate = preferredHwnd;
             }
@@ -1016,7 +1030,7 @@ namespace WorkspaceManager
             {
                 IntPtr lastHwnd;
                 if (_lastFocusedByDesktop.TryGetValue(targetId, out lastHwnd) &&
-                    IsUserWindowOnDesktop(lastHwnd, targetId))
+                    IsFocusableUserWindowOnDesktop(lastHwnd, targetId))
                 {
                     candidate = lastHwnd;
                 }
@@ -1026,7 +1040,7 @@ namespace WorkspaceManager
             {
                 Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
                 {
-                    if (IsUserWindowOnDesktop(hwnd, targetId))
+                    if (IsFocusableUserWindowOnDesktop(hwnd, targetId))
                     {
                         candidate = hwnd;
                         return false;
@@ -1054,10 +1068,8 @@ namespace WorkspaceManager
         {
             if (targetHwnd == IntPtr.Zero || !Native.IsWindow(targetHwnd)) return;
 
-            if (Native.IsIconic(targetHwnd))
-            {
-                Native.ShowWindow(targetHwnd, (int)Native.SW_RESTORE);
-            }
+            // Never un-minimize user-minimized windows during desktop switch focus restore
+            if (Native.IsIconic(targetHwnd)) return;
 
             IntPtr fg = Native.GetForegroundWindow();
             if (fg == targetHwnd) return;
