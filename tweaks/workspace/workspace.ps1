@@ -15,7 +15,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'switch', 'move', 'update', 'config', 'help', '')]
+    [ValidateSet('gui', 'settings', 'start', 'stop', 'restart', 'status', 'build', 'reload', 'install', 'uninstall', 'switch', 'move', 'update', 'config', 'help', '')]
     [string]$Action = '',
 
     [Parameter(Position = 1)]
@@ -41,6 +41,19 @@ $SourcePath = Join-Path $ScriptDir 'workspace.cs'
 $TaskName = 'WindowsTweaksWorkspace'
 $RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
+function Resolve-AnimeAsset {
+    param([string]$FileName)
+    $candidates = @(
+        (Join-Path (Join-Path (Join-Path $RootDir 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $ScriptDir)) 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path $ScriptDir 'assets') 'anime') $FileName)
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    return $null
+}
+
 function Find-CscCompiler {
     $candidates = @(
         (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
@@ -62,11 +75,13 @@ function Invoke-Build {
         throw "Source file missing: $SourcePath"
     }
 
+    $icoPath = Resolve-AnimeAsset -FileName 'workspace.ico'
     $needsBuild = $Force -or (-not (Test-Path -LiteralPath $ExePath))
     if (-not $needsBuild) {
         $srcTime = (Get-Item -LiteralPath $SourcePath).LastWriteTimeUtc
         $exeTime = (Get-Item -LiteralPath $ExePath).LastWriteTimeUtc
         if ($srcTime -gt $exeTime) { $needsBuild = $true }
+        if ($icoPath -and (Get-Item -LiteralPath $icoPath).LastWriteTimeUtc -gt $exeTime) { $needsBuild = $true }
     }
 
     if (-not $needsBuild) { return $false }
@@ -77,7 +92,10 @@ function Invoke-Build {
 
     $csc = Find-CscCompiler
     $platform = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
-    $output = & $csc /nologo /target:winexe /optimize+ "/platform:$platform" "/out:$ExePath" $SourcePath 2>&1
+    $cscArgs = @('/nologo', '/target:winexe', '/optimize+', "/platform:$platform")
+    if ($icoPath) { $cscArgs += "/win32icon:$icoPath" }
+    $cscArgs += @("/out:$ExePath", $SourcePath)
+    $output = & $csc @cscArgs 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Compilation failed:`n$($output -join "`n")"
     }
@@ -250,6 +268,7 @@ Shortcuts (while running in background):
   Win + ``            Toggle between current and previous workspace
 
 Commands:
+  .\scripts\workspace.ps1 gui                   Open Workspace Settings GUI
   .\scripts\workspace.ps1 start [-Elevated]   Start background daemon
   .\scripts\workspace.ps1 stop                  Stop background daemon
   .\scripts\workspace.ps1 restart [-Elevated] Rebuild if changed & restart
@@ -275,7 +294,30 @@ if ([string]::IsNullOrEmpty($Action)) {
     exit 0
 }
 
+function Open-WorkspaceGui {
+    $mgrExeCandidates = @(
+        (Join-Path (Join-Path $RootDir 'apps') 'manager.exe'),
+        (Join-Path (Join-Path (Split-Path -Parent $ScriptDir) 'manager\bin') 'manager.exe')
+    )
+    $mgrExe = $mgrExeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($mgrExe) {
+        Start-Process -FilePath $mgrExe -ArgumentList '--workspace-settings'
+        return
+    }
+    $mgrPs1 = @(
+        (Join-Path $ScriptDir 'manager.ps1'),
+        (Join-Path (Split-Path -Parent $ScriptDir) 'manager\manager.ps1')
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($mgrPs1) {
+        & $mgrPs1 workspace-settings
+    } else {
+        Write-Warning "Manager is not installed yet. Re-run installer with -Tweak all or -Tweak manager."
+    }
+}
+
 switch ($Action.ToLowerInvariant()) {
+    'gui' { Open-WorkspaceGui }
+    'settings' { Open-WorkspaceGui }
     'start' { Start-Daemon }
     'stop' { Stop-Daemon }
     'restart' { Stop-Daemon; $null = Invoke-Build; Start-Daemon }

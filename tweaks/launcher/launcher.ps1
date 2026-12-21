@@ -46,6 +46,19 @@ $SourcePath = Join-Path $ScriptDir 'launcher.cs'
 $TaskName   = 'WindowsTweaksLauncher'
 $RunKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
+function Resolve-AnimeAsset {
+    param([string]$FileName)
+    $candidates = @(
+        (Join-Path (Join-Path (Join-Path $RootDir 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $ScriptDir)) 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path $ScriptDir 'assets') 'anime') $FileName)
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    return $null
+}
+
 function Find-CscCompiler {
     $candidates = @(
         (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
@@ -77,11 +90,15 @@ function Invoke-Build {
         throw "Source file missing: $SourcePath"
     }
 
+    $icoPath = Resolve-AnimeAsset -FileName 'launcher.ico'
+    $pngPath = Resolve-AnimeAsset -FileName 'memcho.png'
     $needsBuild = $Force -or (-not (Test-Path -LiteralPath $ExePath))
     if (-not $needsBuild) {
         $srcTime = (Get-Item -LiteralPath $SourcePath).LastWriteTimeUtc
         $exeTime = (Get-Item -LiteralPath $ExePath).LastWriteTimeUtc
         if ($srcTime -gt $exeTime) { $needsBuild = $true }
+        if ($icoPath -and (Get-Item -LiteralPath $icoPath).LastWriteTimeUtc -gt $exeTime) { $needsBuild = $true }
+        if ($pngPath -and (Get-Item -LiteralPath $pngPath).LastWriteTimeUtc -gt $exeTime) { $needsBuild = $true }
     }
     if (-not $needsBuild) { return $false }
 
@@ -92,9 +109,15 @@ function Invoke-Build {
     $csc = Find-CscCompiler
     $wpfDir = Join-Path (Split-Path -Parent $csc) 'WPF'
     $platform = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
-    $output = & $csc /nologo /target:winexe /optimize+ "/platform:$platform" "/lib:$wpfDir" `
-        /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Drawing.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll `
-        "/out:$ExePath" $SourcePath 2>&1
+    $cscArgs = @(
+        '/nologo', '/target:winexe', '/optimize+', "/platform:$platform", "/lib:$wpfDir",
+        '/r:PresentationFramework.dll', '/r:PresentationCore.dll', '/r:WindowsBase.dll',
+        '/r:System.Xaml.dll', '/r:System.Drawing.dll', '/r:UIAutomationClient.dll', '/r:UIAutomationTypes.dll'
+    )
+    if ($icoPath) { $cscArgs += "/win32icon:$icoPath" }
+    if ($pngPath) { $cscArgs += "/resource:$pngPath,OshiNoKo.memcho.png" }
+    $cscArgs += @("/out:$ExePath", $SourcePath)
+    $output = & $csc @cscArgs 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Compilation failed:`n$($output -join "`n")"
     }

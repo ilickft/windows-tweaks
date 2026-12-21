@@ -6,6 +6,7 @@ A collection of lightweight, zero-bloat Windows 11 tweaks compiled natively from
 
 | Tweak | What it does | Guide |
 | :--- | :--- | :--- |
+| **`manager`** | Unified Windows 11 Mica hub for **one-click On/Off toggles**, direct **Open Settings** buttons (including Workspace GUI Settings), **one-time UAC Admin retention** across toggles during the session, and complete exit on close (zero background residue). Decorated with transparent *Oshi no Ko* art across all tweaks. | [tweaks/manager/README.md](tweaks/manager/README.md) |
 | **`workspace`** | Linux-style (`i3` / `Hyprland` / `GNOME`) virtual workspaces: `Win + 1..9` switching (and carrying dragged windows with cursor), auto-creation, gallery slide animations, `Win + Shift + 1..9` window move, `Win + MouseWheel` scroll. | [tweaks/workspace/README.md](tweaks/workspace/README.md) |
 | **`shortcuts`** | Windows 11 Settings-themed GUI (Mica, Dark/Light theme, Accent color) + background daemon to inspect, disable, remap **55 built-in Windows shortcuts** and add new custom shortcuts without touching unmodified defaults. | [tweaks/shortcuts/README.md](tweaks/shortcuts/README.md) |
 | **`launcher`** | Pop!_OS COSMIC-style floating launcher replacing the `Win`-tap Start Menu at **0% idle CPU**: `Ctrl + 1..9` open & minimized window switching, app/math/command search, optional Left/Right widget panels (off by default), and Windows 11 Settings GUI. | [tweaks/launcher/README.md](tweaks/launcher/README.md) |
@@ -18,19 +19,20 @@ A collection of lightweight, zero-bloat Windows 11 tweaks compiled natively from
 ### 1. Pre-built EXEs (GitHub Releases)
 
 Download ready-to-run binaries directly from the **[Releases page](https://github.com/ilickft/windows-tweaks/releases/latest)** (see [CHANGELOG.md](CHANGELOG.md) for release notes):
-- **`windows-tweaks-portable.zip`** — Complete portable bundle (`apps/`, `config/`, `scripts/`).
+- **`windows-tweaks-portable.zip`** — Complete portable bundle (`apps/`, `config/`, `scripts/`, `assets/`).
+- **`manager.exe`** — Unified Windows 11 Tweaks Manager with one-click On/Off toggles, Admin session retention, and Workspace Settings GUI.
 - **`shortcuts-ui.exe`** + **`shortcuts.exe`** — Drop into any folder and open `shortcuts-ui.exe` for the Windows 11 Settings GUI.
 - **`launcher.exe`** — Standalone COSMIC-style Win-key launcher + Settings GUI.
 - **`animeta.exe`** — Standalone window animations daemon + non-nerd Settings GUI with live preview.
 - **`workspace.exe`** (+ optional `workspace.ini`) — Standalone virtual desktop switcher daemon.
 
-### 2. One-Line Install (Installs `workspace`, `shortcuts`, and `launcher`)
+### 2. One-Line Install (Installs `manager`, `workspace`, `shortcuts`, `launcher`, and `animeta`)
 
 ```powershell
 irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/install.ps1 | iex
 ```
 
-This installs into `%LOCALAPPDATA%\windows-tweaks`, compiles all binaries locally, adds `workspace`, `shortcuts`, and `launcher` to your user `PATH`, registers logon auto-start, and starts the background daemons.
+This installs into `%LOCALAPPDATA%\windows-tweaks`, compiles all binaries locally, adds `manager`, `workspace`, `shortcuts`, `launcher`, and `animeta` to your user `PATH`, registers logon auto-start for the tweaks, and starts them.
 
 #### Install a Specific Tweak or Custom Options
 
@@ -67,6 +69,7 @@ cd windows-tweaks
 Or run any tweak directly from the cloned repository without installing to `%LOCALAPPDATA%`:
 
 ```powershell
+.\tweaks\manager\manager.ps1           # Opens the unified Tweaks Manager GUI
 .\tweaks\shortcuts\shortcuts.ps1       # Opens the Windows 11 Settings-style Shortcuts GUI
 .\tweaks\workspace\workspace.ps1 start # Starts the workspace daemon
 .\tweaks\launcher\launcher.ps1 start   # Starts the COSMIC Start Menu launcher daemon
@@ -77,7 +80,21 @@ Or run any tweak directly from the cloned repository without installing to `%LOC
 
 ## Quick Usage
 
-> Open a new terminal window after installing so the updated user `PATH` is loaded (or call `%LOCALAPPDATA%\windows-tweaks\bin\shortcuts.cmd` directly).
+> Open a new terminal window after installing so the updated user `PATH` is loaded (or call `%LOCALAPPDATA%\windows-tweaks\bin\manager.cmd` / `shortcuts.cmd` directly).
+
+### `manager` — Unified One-Click Tweaks Manager
+
+- **One-Click On/Off Toggles** — Toggle `workspace`, `shortcuts`, `launcher`, or `animeta` on/off directly without typing CLI commands.
+- **Direct Settings Access** — Open Settings GUIs for every tweak right from its card (including the new Windows 11 Mica **Workspace Settings** window).
+- **One-Time Admin Retention** — If a tweak has an Admin setting enabled (like elevated hooks or `animeta`), Manager asks UAC once when toggling it and reuses the elevated session for any subsequent elevated toggles until closed.
+- **Zero-Residue Exit** — Closing the Manager window completely shuts down both Manager and its session helper (`0` leftover processes or tray daemons).
+- ***Oshi no Ko* Windows 11 Theme** — Transparent no-background renders & app icons embedded across all apps (Ai Hoshino, Aqua Hoshino, Akane Kurokawa, and MEM-cho).
+
+```powershell
+manager                     # Open the unified Tweaks Manager GUI
+manager workspace-settings  # Open Workspace Settings GUI directly
+manager status              # Show running/enabled/admin summary for all tweaks
+```
 
 ### `shortcuts` — Windows 11 Shortcut Customizer
 
@@ -159,6 +176,7 @@ irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/uninstall.ps1 
 
 # Or uninstall locally / a single tweak
 windows-tweaks-uninstall
+manager uninstall
 workspace uninstall
 shortcuts uninstall
 launcher uninstall

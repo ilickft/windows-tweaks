@@ -17,7 +17,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher', 'animeta')]
+    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher', 'animeta', 'manager')]
     [string]$Tweak = 'all',
 
     [string]$Dir = '',
@@ -81,22 +81,25 @@ function Invoke-WindowsTweaksInstall {
     }
 
     $repoRawBase = 'https://raw.githubusercontent.com/ilickft/windows-tweaks/main'
-    $scriptsDir  = Join-Path $InstallDir 'scripts'
-    $configDir   = Join-Path $InstallDir 'config'
-    $appsDir     = Join-Path $InstallDir 'apps'
-    $binDir      = Join-Path $InstallDir 'bin'
+    $scriptsDir     = Join-Path $InstallDir 'scripts'
+    $configDir      = Join-Path $InstallDir 'config'
+    $appsDir        = Join-Path $InstallDir 'apps'
+    $binDir         = Join-Path $InstallDir 'bin'
+    $assetsAnimeDir = Join-Path (Join-Path $InstallDir 'assets') 'anime'
 
-    $wsScript = Join-Path $scriptsDir 'workspace.ps1'
-    $scScript = Join-Path $scriptsDir 'shortcuts.ps1'
-    $laScript = Join-Path $scriptsDir 'launcher.ps1'
-    $anScript = Join-Path $scriptsDir 'animeta.ps1'
+    $wsScript  = Join-Path $scriptsDir 'workspace.ps1'
+    $scScript  = Join-Path $scriptsDir 'shortcuts.ps1'
+    $laScript  = Join-Path $scriptsDir 'launcher.ps1'
+    $anScript  = Join-Path $scriptsDir 'animeta.ps1'
+    $mgrScript = Join-Path $scriptsDir 'manager.ps1'
 
     $localRoot = $null
     if (-not [string]::IsNullOrEmpty($LocalSourceDir)) {
         if ((Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\workspace\workspace.cs')) -or
             (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\shortcuts\shortcuts-daemon.cs')) -or
             (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\launcher\launcher.cs')) -or
-            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\animeta\animeta-common.cs'))) {
+            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\animeta\animeta-common.cs')) -or
+            (Test-Path -LiteralPath (Join-Path $LocalSourceDir 'tweaks\manager\manager.cs'))) {
             $localRoot = $LocalSourceDir
         }
     }
@@ -170,10 +173,11 @@ function Invoke-WindowsTweaksInstall {
         } catch { return $false }
     }
 
-    $installWs = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'workspace')
-    $installSc = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'shortcuts')
-    $installLa = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'launcher')
-    $installAn = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'animeta')
+    $installWs  = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'workspace')
+    $installSc  = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'shortcuts')
+    $installLa  = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'launcher')
+    $installAn  = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'animeta')
+    $installMgr = ($SelectedTweak -eq 'all' -or $SelectedTweak -eq 'manager')
 
     if ($DoUninstall) {
         Write-Host "Uninstalling windows-tweaks ($SelectedTweak) from $InstallDir..." -ForegroundColor Yellow
@@ -189,6 +193,12 @@ function Invoke-WindowsTweaksInstall {
         if ($installAn -and (Test-Path -LiteralPath $anScript)) {
             try { & $anScript uninstall } catch { }
         }
+        if ($installMgr) {
+            $mgrExePath = Join-Path $appsDir 'manager.exe'
+            Get-Process -Name 'manager' -ErrorAction SilentlyContinue | Where-Object {
+                try { $_.Path -eq $mgrExePath } catch { $true }
+            } | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
         if ($SelectedTweak -eq 'all') {
             Remove-FromUserPath -TargetBin $binDir
             if (Test-Path -LiteralPath $InstallDir) {
@@ -201,10 +211,19 @@ function Invoke-WindowsTweaksInstall {
 
     Write-Host "Installing windows-tweaks ($SelectedTweak) into $InstallDir..." -ForegroundColor Cyan
 
-    foreach ($d in @($InstallDir, $scriptsDir, $configDir, $appsDir, $binDir)) {
+    foreach ($d in @($InstallDir, $scriptsDir, $configDir, $appsDir, $binDir, $assetsAnimeDir)) {
         if (-not (Test-Path -LiteralPath $d)) {
             New-Item -ItemType Directory -Path $d -Force | Out-Null
         }
+    }
+
+    $animeAssets = @(
+        'ai-chibi.png', 'ai.png', 'aqua.png', 'akane.png', 'memcho.png',
+        'manager.ico', 'workspace.ico', 'shortcuts.ico', 'launcher.ico', 'animeta.ico'
+    )
+    Write-Host "[assets] Syncing Oshi no Ko icons & renders..." -ForegroundColor Yellow
+    foreach ($assetName in $animeAssets) {
+        Install-PayloadFile -RelPath ("assets\anime\" + $assetName) -Destination (Join-Path $assetsAnimeDir $assetName)
     }
 
     if ($installWs) {
@@ -311,6 +330,25 @@ function Invoke-WindowsTweaksInstall {
         }
     }
 
+    if ($installMgr) {
+        $mgrExePath = Join-Path $appsDir 'manager.exe'
+        Get-Process -Name 'manager' -ErrorAction SilentlyContinue | Where-Object {
+            try { $_.Path -eq $mgrExePath } catch { $true }
+        } | Stop-Process -Force -ErrorAction SilentlyContinue
+
+        Write-Host "[manager] Fetching files & compiling Tweaks Manager GUI..." -ForegroundColor Yellow
+        Install-PayloadFile -RelPath 'tweaks\manager\manager.cs'  -Destination (Join-Path $scriptsDir 'manager.cs')
+        Install-PayloadFile -RelPath 'tweaks\manager\manager.ps1' -Destination $mgrScript
+
+        $mgrCmd = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\scripts\manager.ps1`" %*`r`n"
+        Set-Content -LiteralPath (Join-Path $binDir 'manager.cmd') -Value $mgrCmd -Encoding Ascii
+        & $mgrScript build
+
+        if ($LaunchGui -or $SelectedTweak -eq 'manager') {
+            & $mgrScript gui
+        }
+    }
+
     Add-ToUserPath -TargetBin $binDir
 
     try { Install-PayloadFile -RelPath 'VERSION' -Destination (Join-Path $InstallDir 'VERSION') } catch { }
@@ -341,6 +379,9 @@ function Invoke-WindowsTweaksInstall {
     }
     if ($installAn) {
         Write-Host "  animeta     : running (Genie & Shred FX)    -> run 'animeta' to open GUI" -ForegroundColor Cyan
+    }
+    if ($installMgr) {
+        Write-Host "  manager     : ready (one-click toggles + GUIs) -> run 'manager' to open Manager" -ForegroundColor Cyan
     }
 }
 

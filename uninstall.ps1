@@ -14,7 +14,7 @@ irm https://raw.githubusercontent.com/ilickft/windows-tweaks/main/uninstall.ps1 
 
 [CmdletBinding()]
 param(
-    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher', 'animeta', 'select')]
+    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher', 'animeta', 'manager', 'select')]
     [string]$Tweak = 'all',
     [string]$Dir = '',
     [switch]$Select,
@@ -36,7 +36,8 @@ function Resolve-TargetTweaks {
         Write-Host "  2) shortcuts   (Global hotkeys & app launcher triggers)"
         Write-Host "  3) launcher    (COSMIC-style floating app launcher)"
         Write-Host "  4) animeta     (Genie & Shred window animations)"
-        Write-Host "  5) all         (Uninstall everything and restore Windows defaults)"
+        Write-Host "  5) manager     (One-click Tweaks Manager GUI)"
+        Write-Host "  6) all         (Uninstall everything and restore Windows defaults)"
         Write-Host "  q) cancel"
         Write-Host ""
 
@@ -44,7 +45,7 @@ function Resolve-TargetTweaks {
         if ([string]::IsNullOrWhiteSpace($raw)) { return @('all') }
         $raw = $raw.Trim().ToLowerInvariant()
         if ($raw -in @('q', 'quit', 'cancel', 'exit')) { return @() }
-        if ($raw -in @('5', 'a', 'all')) { return @('workspace', 'shortcuts', 'launcher', 'animeta') }
+        if ($raw -in @('6', 'a', 'all')) { return @('workspace', 'shortcuts', 'launcher', 'animeta', 'manager') }
 
         $picked = New-Object System.Collections.Generic.List[string]
         foreach ($tok in ($raw -split '[,\s]+')) {
@@ -63,12 +64,15 @@ function Resolve-TargetTweaks {
                 '4'         { 'animeta' }
                 'animeta'   { 'animeta' }
                 'an'        { 'animeta' }
-                '5'         { 'all' }
+                '5'         { 'manager' }
+                'manager'   { 'manager' }
+                'mgr'       { 'manager' }
+                '6'         { 'all' }
                 'all'       { 'all' }
                 default     { '' }
             }
             if ($mapped -eq 'all') {
-                return @('workspace', 'shortcuts', 'launcher', 'animeta')
+                return @('workspace', 'shortcuts', 'launcher', 'animeta', 'manager')
             }
             if ($mapped -and -not $picked.Contains($mapped)) {
                 $picked.Add($mapped)
@@ -78,7 +82,7 @@ function Resolve-TargetTweaks {
     }
 
     if ($InitialTweak -eq 'all') {
-        return @('workspace', 'shortcuts', 'launcher', 'animeta')
+        return @('workspace', 'shortcuts', 'launcher', 'animeta', 'manager')
     }
     return @($InitialTweak)
 }
@@ -239,6 +243,7 @@ function Stop-TweakProcesses {
         'shortcuts' = @('shortcuts', 'shortcuts-ui')
         'launcher'  = @('launcher')
         'animeta'   = @('animeta')
+        'manager'   = @('manager')
     }
 
     foreach ($t in $Targets) {
@@ -476,6 +481,7 @@ function Clean-InstallDir {
         'shortcuts' = @('shortcuts.exe', 'shortcuts-ui.exe')
         'launcher'  = @('launcher.exe')
         'animeta'   = @('animeta.exe')
+        'manager'   = @('manager.exe')
     }
 
     if (Test-Path -LiteralPath $gpuReg) {
@@ -555,6 +561,15 @@ function Clean-InstallDir {
         }
     }
 
+    if ($Targets -contains 'manager') {
+        Remove-FilesIfExists @(
+            (Join-Path $appsDir 'manager.exe'),
+            (Join-Path $scriptsDir 'manager.ps1'),
+            (Join-Path $scriptsDir 'manager.cs'),
+            (Join-Path $binDir 'manager.cmd')
+        )
+    }
+
     if ($AllTweaks) {
         Remove-FilesIfExists @(
             (Join-Path $scriptsDir 'update.ps1'),
@@ -564,6 +579,10 @@ function Clean-InstallDir {
         )
         if (-not $isGitRepo) {
             Remove-FilesIfExists @((Join-Path $InstallDir 'VERSION'))
+            $assetsDir = Join-Path $InstallDir 'assets'
+            if (Test-Path -LiteralPath $assetsDir) {
+                try { Remove-Item -LiteralPath $assetsDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+            }
         }
         Remove-FromUserPath -TargetBin $binDir
     }
@@ -597,7 +616,8 @@ if (-not $targets -or $targets.Count -eq 0) {
 $allTweaks = (($targets -contains 'workspace') -and
               ($targets -contains 'shortcuts') -and
               ($targets -contains 'launcher') -and
-              ($targets -contains 'animeta'))
+              ($targets -contains 'animeta') -and
+              ($targets -contains 'manager'))
 
 $installDirs = Discover-InstallDirs -ExplicitDir $Dir
 Write-Host ""

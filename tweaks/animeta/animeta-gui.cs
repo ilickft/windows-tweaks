@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
@@ -609,6 +610,8 @@ namespace WindowsTweaks.Animeta
             _cfg = AnimetaConfig.Load(_configPath);
 
             Title = "Windows Tweaks - Animeta";
+            BitmapSource aiIcon = LoadEmbeddedPng("OshiNoKo.ai.png");
+            if (aiIcon != null) Icon = aiIcon;
             Width = 650;
             Height = 720;
             ResizeMode = ResizeMode.CanMinimize;
@@ -627,6 +630,25 @@ namespace WindowsTweaks.Animeta
                 SystemEvents.UserPreferenceChanged -= OnThemeChanged;
                 if (_previewStage != null) _previewStage.Detach();
             };
+        }
+
+        private static BitmapSource LoadEmbeddedPng(string resourceName)
+        {
+            try
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+                {
+                    if (s == null) return null;
+                    BitmapImage bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = s;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
+                }
+            }
+            catch { return null; }
         }
 
         private void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -655,10 +677,28 @@ namespace WindowsTweaks.Animeta
 
             // Header + Status pill
             Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            StackPanel titleStack = new StackPanel();
+            BitmapSource aiArt = LoadEmbeddedPng("OshiNoKo.ai.png");
+            if (aiArt != null)
+            {
+                Image aiImg = new Image
+                {
+                    Source = aiArt,
+                    Height = 72,
+                    Stretch = Stretch.Uniform,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 12, 0),
+                    IsHitTestVisible = false
+                };
+                RenderOptions.SetBitmapScalingMode(aiImg, BitmapScalingMode.HighQuality);
+                Grid.SetColumn(aiImg, 0);
+                hdr.Children.Add(aiImg);
+            }
+
+            StackPanel titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             TextBlock title = new TextBlock { Text = "Animeta", FontSize = 24, FontWeight = FontWeights.SemiBold };
             title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
             TextBlock sub = new TextBlock
@@ -671,7 +711,7 @@ namespace WindowsTweaks.Animeta
             sub.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
             titleStack.Children.Add(title);
             titleStack.Children.Add(sub);
-            Grid.SetColumn(titleStack, 0);
+            Grid.SetColumn(titleStack, 1);
             hdr.Children.Add(titleStack);
 
             Border statusCard = new Border
@@ -693,7 +733,7 @@ namespace WindowsTweaks.Animeta
             stRow.Children.Add(_statusLabel);
             stRow.Children.Add(_toggleEngineBtn);
             statusCard.Child = stRow;
-            Grid.SetColumn(statusCard, 1);
+            Grid.SetColumn(statusCard, 2);
             hdr.Children.Add(statusCard);
             stack.Children.Add(hdr);
 

@@ -39,7 +39,8 @@ jobs:
             'tweaks\workspace\workspace.ps1',
             'tweaks\shortcuts\shortcuts.ps1',
             'tweaks\launcher\launcher.ps1',
-            'tweaks\animeta\animeta.ps1'
+            'tweaks\animeta\animeta.ps1',
+            'tweaks\manager\manager.ps1'
           )
           $tokens = $null
           foreach ($path in $scripts) {
@@ -51,7 +52,7 @@ jobs:
           }
           Write-Host "All PowerShell scripts parsed cleanly."
 
-      - name: Build workspace, shortcuts, launcher, and animeta EXEs
+      - name: Build workspace, shortcuts, launcher, animeta, and manager EXEs
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -59,6 +60,7 @@ jobs:
           .\tweaks\shortcuts\shortcuts.ps1 build
           .\tweaks\launcher\launcher.ps1 build
           .\tweaks\animeta\animeta.ps1 build
+          .\tweaks\manager\manager.ps1 build
 
       - name: Smoke test built EXEs
         shell: powershell
@@ -110,6 +112,20 @@ jobs:
           }
           Remove-Item -Recurse -Force 'tweaks\animeta\config' -ErrorAction SilentlyContinue
 
+          $psi4 = New-Object System.Diagnostics.ProcessStartInfo
+          $psi4.FileName = (Resolve-Path 'tweaks\manager\bin\manager.exe').Path
+          $psi4.Arguments = '--status'
+          $psi4.UseShellExecute = $false
+          $psi4.RedirectStandardOutput = $true
+          $psi4.CreateNoWindow = $true
+          $p4 = [System.Diagnostics.Process]::Start($psi4)
+          $out4 = $p4.StandardOutput.ReadToEnd().Trim()
+          $p4.WaitForExit()
+          Write-Host "manager.exe --status => $out4"
+          if ($out4 -notmatch 'workspace=' -or $out4 -notmatch 'shortcuts=' -or $out4 -notmatch 'launcher=' -or $out4 -notmatch 'animeta=') {
+            throw "Unexpected manager.exe --status output: $out4"
+          }
+
       - name: Package release assets and checksums
         shell: powershell
         run: |
@@ -121,15 +137,17 @@ jobs:
           Copy-Item 'tweaks\shortcuts\bin\shortcuts-ui.exe' 'release-assets\shortcuts-ui.exe' -Force
           Copy-Item 'tweaks\launcher\bin\launcher.exe' 'release-assets\launcher.exe' -Force
           Copy-Item 'tweaks\animeta\bin\animeta.exe' 'release-assets\animeta.exe' -Force
+          Copy-Item 'tweaks\manager\bin\manager.exe' 'release-assets\manager.exe' -Force
           Copy-Item 'tweaks\workspace\workspace.ini' 'release-assets\workspace.ini' -Force
 
           $stage = Join-Path $env:RUNNER_TEMP 'windows-tweaks-portable'
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-          New-Item -ItemType Directory -Force -Path "$stage\apps", "$stage\config", "$stage\scripts" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage\apps", "$stage\config", "$stage\scripts", "$stage\assets\anime" | Out-Null
 
-          Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe', 'release-assets\launcher.exe', 'release-assets\animeta.exe' "$stage\apps\" -Force
+          Copy-Item 'release-assets\workspace.exe', 'release-assets\shortcuts.exe', 'release-assets\shortcuts-ui.exe', 'release-assets\launcher.exe', 'release-assets\animeta.exe', 'release-assets\manager.exe' "$stage\apps\" -Force
+          Copy-Item 'assets\anime\*' "$stage\assets\anime\" -Force
           Copy-Item 'tweaks\workspace\workspace.ini' "$stage\config\workspace.ini" -Force
-          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1', 'tweaks\launcher\launcher.cs', 'tweaks\launcher\launcher.ps1', 'tweaks\animeta\animeta-common.cs', 'tweaks\animeta\animeta-engine.cs', 'tweaks\animeta\animeta-gui.cs', 'tweaks\animeta\animeta.ps1', 'update.ps1', 'uninstall.ps1' "$stage\scripts\" -Force
+          Copy-Item 'tweaks\workspace\workspace.cs', 'tweaks\workspace\workspace.ps1', 'tweaks\shortcuts\shortcuts-common.cs', 'tweaks\shortcuts\shortcuts-daemon.cs', 'tweaks\shortcuts\shortcuts-gui.cs', 'tweaks\shortcuts\shortcuts.ps1', 'tweaks\launcher\launcher.cs', 'tweaks\launcher\launcher.ps1', 'tweaks\animeta\animeta-common.cs', 'tweaks\animeta\animeta-engine.cs', 'tweaks\animeta\animeta-gui.cs', 'tweaks\animeta\animeta.ps1', 'tweaks\manager\manager.cs', 'tweaks\manager\manager.ps1', 'update.ps1', 'uninstall.ps1' "$stage\scripts\" -Force
           Copy-Item 'README.md', 'VERSION' "$stage\" -Force
 
           Compress-Archive -Path "$stage\*" -DestinationPath 'release-assets\windows-tweaks-portable.zip' -Force

@@ -3792,12 +3792,37 @@ namespace WindowsTweaks.Launcher
             Grid.SetRow(sc, 0);
             _rootGrid.Children.Add(sc);
 
+            BitmapSource memchoArt = CosmicLauncherWindow.LoadEmbeddedPng("OshiNoKo.memcho.png");
+            if (memchoArt != null) Icon = memchoArt;
+
+            Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (memchoArt != null)
+            {
+                System.Windows.Controls.Image artImg = new System.Windows.Controls.Image
+                {
+                    Source = memchoArt,
+                    Height = 68,
+                    Stretch = Stretch.Uniform,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 12, 0),
+                    IsHitTestVisible = false
+                };
+                RenderOptions.SetBitmapScalingMode(artImg, BitmapScalingMode.HighQuality);
+                Grid.SetColumn(artImg, 0);
+                hdr.Children.Add(artImg);
+            }
+            StackPanel hdrText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             TextBlock title = new TextBlock { Text = "COSMIC Launcher Settings", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
             title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
-            TextBlock sub = new TextBlock { Text = "Customize Start Menu replacement, open-window shortcuts, and optional left/right widgets.", FontSize = 12, Margin = new Thickness(0, 0, 0, 14) };
+            TextBlock sub = new TextBlock { Text = "Customize Start Menu replacement, open-window shortcuts, and optional left/right widgets.", FontSize = 12, TextWrapping = TextWrapping.Wrap };
             sub.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
-            stack.Children.Add(title);
-            stack.Children.Add(sub);
+            hdrText.Children.Add(title);
+            hdrText.Children.Add(sub);
+            Grid.SetColumn(hdrText, 1);
+            hdr.Children.Add(hdrText);
+            stack.Children.Add(hdr);
 
             _replaceStartChk = AddToggleCard(stack, "Replace Windows Start Menu (Win key tap)", "Opens COSMIC Launcher when pressing Win alone while preserving Win+E, Win+1..9, etc.", _cfg.ReplaceStartMenu);
             _minWinChk = AddToggleCard(stack, "Include minimized windows in Ctrl+1..9 list", "Keep minimized apps numbered and switchable when launcher opens.", _cfg.IncludeMinimized);
@@ -4512,6 +4537,8 @@ namespace WindowsTweaks.Launcher
             _cfg = LauncherConfig.LoadOrSeed(_configPath);
 
             Title = "Windows Tweaks - COSMIC Launcher";
+            BitmapSource memchoArt = LoadEmbeddedPng("OshiNoKo.memcho.png");
+            if (memchoArt != null) Icon = memchoArt;
             ShowInTaskbar = false;
             Topmost = true;
             WindowStartupLocation = WindowStartupLocation.Manual;
@@ -4709,6 +4736,7 @@ namespace WindowsTweaks.Launcher
             searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             TextBlock searchIcon = new TextBlock
             {
@@ -4754,6 +4782,23 @@ namespace WindowsTweaks.Launcher
             Grid.SetColumn(inputGrid, 1);
             searchRow.Children.Add(inputGrid);
 
+            BitmapSource memchoArt = LoadEmbeddedPng("OshiNoKo.memcho.png");
+            if (memchoArt != null)
+            {
+                System.Windows.Controls.Image artBadge = new System.Windows.Controls.Image
+                {
+                    Source = memchoArt,
+                    Height = 32,
+                    Stretch = Stretch.Uniform,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 0, 0),
+                    IsHitTestVisible = false
+                };
+                RenderOptions.SetBitmapScalingMode(artBadge, BitmapScalingMode.HighQuality);
+                Grid.SetColumn(artBadge, 2);
+                searchRow.Children.Add(artBadge);
+            }
+
             Button gearBtn = new Button
             {
                 Content = "\uE713",
@@ -4764,7 +4809,7 @@ namespace WindowsTweaks.Launcher
                 Margin = new Thickness(8, 0, 0, 0)
             };
             gearBtn.Click += delegate { OpenSettings(); };
-            Grid.SetColumn(gearBtn, 2);
+            Grid.SetColumn(gearBtn, 3);
             searchRow.Children.Add(gearBtn);
 
             mainStack.Children.Add(searchRow);
@@ -4793,6 +4838,25 @@ namespace WindowsTweaks.Launcher
 
             Content = _outerGrid;
             ApplyWidgetConfig();
+        }
+
+        public static BitmapSource LoadEmbeddedPng(string resourceName)
+        {
+            try
+            {
+                using (System.IO.Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+                {
+                    if (s == null) return null;
+                    BitmapImage bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = s;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
+                }
+            }
+            catch { return null; }
         }
 
         public void ReloadConfig()

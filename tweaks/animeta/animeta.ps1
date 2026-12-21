@@ -51,6 +51,19 @@ $ConfigPath   = Join-Path $ConfigDir 'animeta.json'
 $TaskName     = 'WindowsTweaksAnimeta'
 $RunKeyPath   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
+function Resolve-AnimeAsset {
+    param([string]$FileName)
+    $candidates = @(
+        (Join-Path (Join-Path (Join-Path $RootDir 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $ScriptDir)) 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path $ScriptDir 'assets') 'anime') $FileName)
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    return $null
+}
+
 function Find-CscCompiler {
     $candidates = @(
         (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
@@ -97,14 +110,19 @@ function Invoke-Build {
         New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
     }
 
+    $icoPath = Resolve-AnimeAsset -FileName 'animeta.ico'
+    $pngPath = Resolve-AnimeAsset -FileName 'ai.png'
     $sources = @($CommonSource, $EngineSource, $GuiSource)
     foreach ($s in $sources) {
         if (-not (Test-Path -LiteralPath $s)) {
             throw "Source file missing: $s"
         }
     }
+    $stampSources = @($sources)
+    if ($icoPath) { $stampSources += $icoPath }
+    if ($pngPath) { $stampSources += $pngPath }
 
-    if (-not ($Force -or (Test-NeedsCompile -OutExe $ExePath -Sources $sources))) {
+    if (-not ($Force -or (Test-NeedsCompile -OutExe $ExePath -Sources $stampSources))) {
         return $false
     }
 
@@ -115,9 +133,15 @@ function Invoke-Build {
     $csc = Find-CscCompiler
     $wpfDir = Join-Path (Split-Path -Parent $csc) 'WPF'
     $platform = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
-    $output = & $csc /nologo /target:winexe /optimize+ /unsafe "/platform:$platform" "/lib:$wpfDir" `
-        /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Drawing.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll `
-        "/out:$ExePath" $CommonSource $EngineSource $GuiSource 2>&1
+    $cscArgs = @(
+        '/nologo', '/target:winexe', '/optimize+', '/unsafe', "/platform:$platform", "/lib:$wpfDir",
+        '/r:PresentationFramework.dll', '/r:PresentationCore.dll', '/r:WindowsBase.dll',
+        '/r:System.Xaml.dll', '/r:System.Drawing.dll', '/r:UIAutomationClient.dll', '/r:UIAutomationTypes.dll'
+    )
+    if ($icoPath) { $cscArgs += "/win32icon:$icoPath" }
+    if ($pngPath) { $cscArgs += "/resource:$pngPath,OshiNoKo.ai.png" }
+    $cscArgs += @("/out:$ExePath", $CommonSource, $EngineSource, $GuiSource)
+    $output = & $csc @cscArgs 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Compilation failed:`n$($output -join "`n")"
     }

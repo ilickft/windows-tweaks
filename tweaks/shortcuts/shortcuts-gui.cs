@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
@@ -12,6 +13,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Microsoft.Win32;
 
@@ -1359,6 +1361,8 @@ namespace WindowsTweaks.Shortcuts
             _entries = ShortcutStore.LoadOrSeed(_configPath);
 
             Title = "Windows Tweaks - Keyboard Shortcuts";
+            BitmapSource akaneIcon = LoadEmbeddedPng("OshiNoKo.akane.png");
+            if (akaneIcon != null) Icon = akaneIcon;
             Width = 1040;
             Height = 700;
             MinWidth = 820;
@@ -1381,6 +1385,25 @@ namespace WindowsTweaks.Shortcuts
 
             RefreshCards();
             RefreshDaemonStatus();
+        }
+
+        private static BitmapSource LoadEmbeddedPng(string resourceName)
+        {
+            try
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+                {
+                    if (s == null) return null;
+                    BitmapImage bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = s;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
+                }
+            }
+            catch { return null; }
         }
 
         private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -1406,6 +1429,7 @@ namespace WindowsTweaks.Shortcuts
             sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetColumn(sidebar, 0);
             _rootGrid.Children.Add(sidebar);
@@ -1458,8 +1482,25 @@ namespace WindowsTweaks.Shortcuts
             AddNavItem("Capture & Access", "\uE722");
             AddNavItem("Taskbar", "\uE75B");
 
+            BitmapSource akaneArt = LoadEmbeddedPng("OshiNoKo.akane.png");
+            if (akaneArt != null)
+            {
+                Image akaneImg = new Image
+                {
+                    Source = akaneArt,
+                    Height = 122,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 6, 0, 2),
+                    IsHitTestVisible = false
+                };
+                RenderOptions.SetBitmapScalingMode(akaneImg, BitmapScalingMode.HighQuality);
+                Grid.SetRow(akaneImg, 3);
+                sidebar.Children.Add(akaneImg);
+            }
+
             // Bottom Background Service Card
-            Border svcCard = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(4, 10, 4, 0) };
+            Border svcCard = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(4, 8, 4, 0) };
             svcCard.SetResourceReference(Border.BackgroundProperty, "CardBg");
             svcCard.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
             StackPanel svcStack = new StackPanel();
@@ -1486,7 +1527,7 @@ namespace WindowsTweaks.Shortcuts
             svcStack.Children.Add(_startupToggle);
 
             svcCard.Child = svcStack;
-            Grid.SetRow(svcCard, 3);
+            Grid.SetRow(svcCard, 4);
             sidebar.Children.Add(svcCard);
 
             // Right Main Content Area

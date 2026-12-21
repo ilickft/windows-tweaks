@@ -46,6 +46,19 @@ $ConfigPath   = Join-Path $ConfigDir 'shortcuts.json'
 $TaskName     = 'WindowsTweaksShortcuts'
 $RunKeyPath   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
+function Resolve-AnimeAsset {
+    param([string]$FileName)
+    $candidates = @(
+        (Join-Path (Join-Path (Join-Path $RootDir 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path (Split-Path -Parent (Split-Path -Parent $ScriptDir)) 'assets') 'anime') $FileName),
+        (Join-Path (Join-Path (Join-Path $ScriptDir 'assets') 'anime') $FileName)
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    return $null
+}
+
 function Find-CscCompiler {
     $candidates = @(
         (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
@@ -91,23 +104,38 @@ function Invoke-Build {
     $csc = Find-CscCompiler
     $wpfDir = Join-Path (Split-Path -Parent $csc) 'WPF'
     $platform = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' }
+    $icoPath = Resolve-AnimeAsset -FileName 'shortcuts.ico'
+    $pngPath = Resolve-AnimeAsset -FileName 'akane.png'
+    $daemonSources = @($CommonSource, $DaemonSource)
+    if ($icoPath) { $daemonSources += $icoPath }
+    $guiSources = @($CommonSource, $GuiSource)
+    if ($icoPath) { $guiSources += $icoPath }
+    if ($pngPath) { $guiSources += $pngPath }
     $builtAny = $false
 
-    if ($Force -or (Test-NeedsCompile -OutExe $DaemonExe -Sources @($CommonSource, $DaemonSource))) {
+    if ($Force -or (Test-NeedsCompile -OutExe $DaemonExe -Sources $daemonSources)) {
         if (@(Get-DaemonProcesses).Count -gt 0) {
             throw "shortcuts daemon is currently running. Run 'shortcuts restart' to stop, rebuild, and start."
         }
-        $out1 = & $csc /nologo /target:winexe /optimize+ "/platform:$platform" "/out:$DaemonExe" $CommonSource $DaemonSource 2>&1
+        $dArgs = @('/nologo', '/target:winexe', '/optimize+', "/platform:$platform")
+        if ($icoPath) { $dArgs += "/win32icon:$icoPath" }
+        $dArgs += @("/out:$DaemonExe", $CommonSource, $DaemonSource)
+        $out1 = & $csc @dArgs 2>&1
         if ($LASTEXITCODE -ne 0) { throw "Daemon build failed:`n$($out1 -join "`n")" }
         Write-Host "Built $DaemonExe" -ForegroundColor Green
         $builtAny = $true
     }
 
-    if ($Force -or (Test-NeedsCompile -OutExe $GuiExe -Sources @($CommonSource, $GuiSource))) {
+    if ($Force -or (Test-NeedsCompile -OutExe $GuiExe -Sources $guiSources)) {
         Stop-Gui
-        $out2 = & $csc /nologo /target:winexe /optimize+ "/platform:$platform" "/lib:$wpfDir" `
-            /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll `
-            "/out:$GuiExe" $CommonSource $GuiSource 2>&1
+        $gArgs = @(
+            '/nologo', '/target:winexe', '/optimize+', "/platform:$platform", "/lib:$wpfDir",
+            '/r:PresentationFramework.dll', '/r:PresentationCore.dll', '/r:WindowsBase.dll', '/r:System.Xaml.dll'
+        )
+        if ($icoPath) { $gArgs += "/win32icon:$icoPath" }
+        if ($pngPath) { $gArgs += "/resource:$pngPath,OshiNoKo.akane.png" }
+        $gArgs += @("/out:$GuiExe", $CommonSource, $GuiSource)
+        $out2 = & $csc @gArgs 2>&1
         if ($LASTEXITCODE -ne 0) { throw "GUI build failed:`n$($out2 -join "`n")" }
         Write-Host "Built $GuiExe" -ForegroundColor Green
         $builtAny = $true

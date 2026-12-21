@@ -3,6 +3,24 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.13.0 — Unified Tweaks Manager GUI, Workspace Settings & *Oshi no Ko* Windows 11 Theme
+
+### Added
+- **Unified Tweaks Manager (`manager.exe` / `manager.ps1`)**:
+  - Windows 11 Mica dashboard listing **`workspace`**, **`shortcuts`**, **`launcher`**, and **`animeta`** with **one-click On/Off toggles** and quick **Enable All / Disable All** actions.
+  - Direct **Open Settings** buttons on every card, including a new Windows 11 Mica **Workspace Settings** window (`workspace gui` / `manager --workspace-settings`) for configuring all `workspace.ini` options with live daemon reload.
+  - **One-Time Admin Elevation Session**: When toggling a tweak that has an Admin setting configured (`runElevated`, elevated Scheduled Task, or elevated running process), Manager requests UAC approval once and keeps an isolated session helper (`--admin-agent`) alive via `Medium`-IL SACL named pipe so subsequent elevated toggles need no repeat UAC prompts, while non-admin tweaks remain standard user.
+  - **Zero-Residue Exit**: Closing Manager completely shuts down the dashboard and terminates the elevated helper immediately via explicit shutdown + parent-PID watchdog (zero tray or background residue).
+- **Transparent *Oshi no Ko* Artwork & App Icons Across All Apps**:
+  - Embedded multi-resolution `.ico` Win32 icons (`/win32icon:`) and crisp alpha-transparent PNG renders (`/resource:OshiNoKo.*.png`, strictly excluding Kana Arima and Ruby Hoshino) across `manager.exe`, `WorkspaceSettingsWindow`, `shortcuts.exe` / `shortcuts-ui.exe`, `launcher.exe`, and `animeta.exe`:
+    - **Ai Hoshino (chibi)** -> Tweaks Manager header (`ai-chibi.png`, `manager.ico`)
+    - **Aqua Hoshino** -> Workspace & Workspace Settings (`aqua.png`, `workspace.ico`)
+    - **Akane Kurokawa** -> Shortcuts (`akane.png`, `shortcuts.ico`)
+    - **MEM-cho** -> COSMIC Launcher & Launcher Settings (`memcho.png`, `launcher.ico`)
+    - **Ai Hoshino** -> Animeta (`ai.png`, `animeta.ico`)
+- **Installer, Updater, Uninstaller & CI Release Packaging**:
+  - Wired `manager` and `assets\anime\*` into `install.ps1`, `update.ps1`, `uninstall.ps1`, and `.github\workflows\release.yml` (adds standalone `manager.exe` release asset and bundles `manager` + anime assets into `windows-tweaks-portable.zip`).
+
 ## v1.12.1 — Fix Taskbar Icons Disappearing While Animeta Is Enabled
 
 ### Fixed

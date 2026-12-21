@@ -17,7 +17,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher', 'animeta', 'select', '')]
+    [ValidateSet('all', 'workspace', 'shortcuts', 'launcher', 'animeta', 'manager', 'select', '')]
     [string]$Tweak = '',
 
     [string]$Dir = '',
@@ -40,7 +40,8 @@ function Resolve-TargetTweak {
         Write-Host "  [3] shortcuts  (Windows 11 Custom Shortcuts)"
         Write-Host "  [4] workspace  (Virtual Desktop switcher)"
         Write-Host "  [5] animeta    (Genie & Shred window animations)"
-        $ans = (Read-Host "Choice [1-5 or name, default=all]").Trim().ToLowerInvariant()
+        Write-Host "  [6] manager    (One-click Tweaks Manager & GUIs)"
+        $ans = (Read-Host "Choice [1-6 or name, default=all]").Trim().ToLowerInvariant()
         switch ($ans) {
             '' { return 'all' }
             '1' { return 'all' }
@@ -53,7 +54,9 @@ function Resolve-TargetTweak {
             'workspace' { return 'workspace' }
             '5' { return 'animeta' }
             'animeta' { return 'animeta' }
-            default { throw "Unknown selection '$ans'. Valid choices: all, launcher, shortcuts, workspace, animeta." }
+            '6' { return 'manager' }
+            'manager' { return 'manager' }
+            default { throw "Unknown selection '$ans'. Valid choices: all, launcher, shortcuts, workspace, animeta, manager." }
         }
     }
 
@@ -64,14 +67,16 @@ function Resolve-TargetTweak {
     # Auto-detect installed components when omitted; fallback to 'all'
     $scriptsDir = Join-Path $InstallDir 'scripts'
     if (Test-Path -LiteralPath $scriptsDir) {
-        $hasWs = Test-Path -LiteralPath (Join-Path $scriptsDir 'workspace.ps1')
-        $hasSc = Test-Path -LiteralPath (Join-Path $scriptsDir 'shortcuts.ps1')
-        $hasLa = Test-Path -LiteralPath (Join-Path $scriptsDir 'launcher.ps1')
-        $hasAn = Test-Path -LiteralPath (Join-Path $scriptsDir 'animeta.ps1')
-        if ($hasLa -and -not $hasWs -and -not $hasSc -and -not $hasAn) { return 'launcher' }
-        if ($hasSc -and -not $hasWs -and -not $hasLa -and -not $hasAn) { return 'shortcuts' }
-        if ($hasWs -and -not $hasSc -and -not $hasLa -and -not $hasAn) { return 'workspace' }
-        if ($hasAn -and -not $hasWs -and -not $hasSc -and -not $hasLa) { return 'animeta' }
+        $hasWs  = Test-Path -LiteralPath (Join-Path $scriptsDir 'workspace.ps1')
+        $hasSc  = Test-Path -LiteralPath (Join-Path $scriptsDir 'shortcuts.ps1')
+        $hasLa  = Test-Path -LiteralPath (Join-Path $scriptsDir 'launcher.ps1')
+        $hasAn  = Test-Path -LiteralPath (Join-Path $scriptsDir 'animeta.ps1')
+        $hasMgr = Test-Path -LiteralPath (Join-Path $scriptsDir 'manager.ps1')
+        if ($hasLa  -and -not $hasWs -and -not $hasSc -and -not $hasAn -and -not $hasMgr) { return 'launcher' }
+        if ($hasSc  -and -not $hasWs -and -not $hasLa -and -not $hasAn -and -not $hasMgr) { return 'shortcuts' }
+        if ($hasWs  -and -not $hasSc -and -not $hasLa -and -not $hasAn -and -not $hasMgr) { return 'workspace' }
+        if ($hasAn  -and -not $hasWs -and -not $hasSc -and -not $hasLa -and -not $hasMgr) { return 'animeta' }
+        if ($hasMgr -and -not $hasWs -and -not $hasSc -and -not $hasLa -and -not $hasAn) { return 'manager' }
     }
     return 'all'
 }
@@ -110,7 +115,7 @@ if (-not (Test-Path -LiteralPath $localVerFile) -and -not [string]::IsNullOrEmpt
     if (Test-Path -LiteralPath $candidateVer) { $localVerFile = $candidateVer }
 }
 
-$hasPre180Install = (-not (Test-Path -LiteralPath $localVerFile)) -and ((Test-Path -LiteralPath (Join-Path $Dir 'apps\launcher.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\shortcuts.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\workspace.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\animeta.exe')))
+$hasPre180Install = (-not (Test-Path -LiteralPath $localVerFile)) -and ((Test-Path -LiteralPath (Join-Path $Dir 'apps\launcher.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\shortcuts.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\workspace.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\animeta.exe')) -or (Test-Path -LiteralPath (Join-Path $Dir 'apps\manager.exe')))
 $localVerStr = if (Test-Path -LiteralPath $localVerFile) {
     (Get-Content -LiteralPath $localVerFile -Raw).Trim()
 } elseif ($hasPre180Install) {
