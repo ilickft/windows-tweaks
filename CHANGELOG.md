@@ -3,6 +3,14 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.13.2 — Fix Flash & Early Unhide When Restoring/Launching Minimized Apps (`animeta`)
+
+### Fixed
+- **Zero-Flash Minimized Window Restore & Early-Unhide Race (`animeta`)**:
+  - Prevented trailing `EVENT_OBJECT_SHOW` and secondary restore events (`ShowWindow(SW_RESTORE)` + `ShowWindow(SW_SHOW)` / `SetForegroundWindow` from single-instance apps or launchers) from calling `TempWindowHideGuard.Restore(hwnd)` while a restore/open animation is queued or active (`_openPipelineTicks` + `TempWindowHideGuard.IsAnimating` + `IsRecentlyAnimated`), eliminating animations playing over already-opened windows.
+  - Added immediate restore detection on `EVENT_SYSTEM_FOREGROUND` (`_minimizedHwnds` check before `EVENT_SYSTEM_MINIMIZEEND` arrives) and prioritized `WM_APP_PREP_OPEN` ahead of background `WM_APP_PRECAPTURE` (`PrintWindow`) on `_captureThread`.
+  - Pre-disabled DWM native transitions (`TransitionGuard.DisableForWindow`) on existing windows at startup and on `HandleMinimize` (`EVENT_SYSTEM_MINIMIZESTART`), and applied `TempWindowHideGuard.PreHideMinimized` (`LWA_ALPHA = 0` only while iconic with zero idle CPU timer overhead) so Frame 0 on restore never flashes before the Genie Open animation starts (restored automatically on `--stop`, config reload to `None`/disabled, or exit).
+
 ## v1.13.1 — Include Standalone `manager.exe` Asset in GitHub Releases
 
 ### Fixed

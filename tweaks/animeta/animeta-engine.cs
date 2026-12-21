@@ -623,7 +623,7 @@ namespace WindowsTweaks.Animeta
                    cls.StartsWith("GLFW", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool IsExcludedPid(uint pid, AnimetaConfig cfg)
+        public static bool IsExcludedPid(uint pid, AnimetaConfig cfg)
         {
             if (pid == 0 || cfg == null || cfg.ExcludedApps == null || cfg.ExcludedApps.Count == 0)
                 return false;
@@ -1717,6 +1717,7 @@ namespace WindowsTweaks.Animeta
             public bool HadLayered;
             public bool UsedShellCloak;
             public bool IsAnimating;
+            public bool IsMinimizedPreHide;
             public uint OrigCrKey;
             public byte OrigAlpha;
             public uint OrigFlags;
@@ -1725,10 +1726,31 @@ namespace WindowsTweaks.Animeta
 
         private static readonly object GuardLock = new object();
         private static readonly Dictionary<IntPtr, HiddenState> HiddenWindows = new Dictionary<IntPtr, HiddenState>();
+        private static uint _engineThreadId;
+
+        public static void SetEngineThreadId(uint tid)
+        {
+            _engineThreadId = tid;
+        }
+
+        private static void WakeEngineSweep()
+        {
+            uint tid = _engineThreadId;
+            if (tid != 0) Native.PostThreadMessage(tid, Native.WM_APP_WAKE, IntPtr.Zero, IntPtr.Zero);
+        }
 
         public static bool IsHiddenByUs(IntPtr hwnd)
         {
             lock (GuardLock) { return HiddenWindows.ContainsKey(hwnd); }
+        }
+
+        public static bool IsAnimating(IntPtr hwnd)
+        {
+            lock (GuardLock)
+            {
+                HiddenState st;
+                return HiddenWindows.TryGetValue(hwnd, out st) && st.IsAnimating;
+            }
         }
 
         public static bool HasPendingUnanimated()
@@ -1737,7 +1759,9 @@ namespace WindowsTweaks.Animeta
             {
                 foreach (KeyValuePair<IntPtr, HiddenState> kv in HiddenWindows)
                 {
-                    if (!kv.Value.IsAnimating) return true;
+                    if (kv.Value.IsAnimating) continue;
+                    if (kv.Value.IsMinimizedPreHide && Native.IsIconic(kv.Key)) continue;
+                    return true;
                 }
                 return false;
             }
@@ -1751,12 +1775,28 @@ namespace WindowsTweaks.Animeta
                 if (HiddenWindows.TryGetValue(hwnd, out st))
                 {
                     st.IsAnimating = animating;
+                    st.IsMinimizedPreHide = false;
                     st.HiddenTick = Environment.TickCount;
                 }
             }
         }
 
+        public static bool PreHideMinimized(IntPtr hwnd)
+        {
+            return TryHideInternal(hwnd, false, true);
+        }
+
         public static bool TryHide(IntPtr hwnd)
+        {
+            return TryHideInternal(hwnd, false, false);
+        }
+
+        public static bool TryHide(IntPtr hwnd, bool preferCloak)
+        {
+            return TryHideInternal(hwnd, preferCloak, false);
+        }
+
+        private static bool TryHideInternal(IntPtr hwnd, bool preferCloak, bool minimizedPreHide)
         {
             if (TransitionGuard.IsProtectedShellWindow(hwnd)) return false;
             lock (GuardLock)
@@ -1765,6 +1805,11 @@ namespace WindowsTweaks.Animeta
                 if (HiddenWindows.TryGetValue(hwnd, out existing))
                 {
                     existing.HiddenTick = Environment.TickCount;
+                    if (!minimizedPreHide)
+                    {
+                        existing.IsMinimizedPreHide = false;
+                        WakeEngineSweep();
+                    }
                     if (existing.UsedShellCloak)
                         ShellCloaker.TryCloak(hwnd);
                     else
@@ -1784,8 +1829,19 @@ namespace WindowsTweaks.Animeta
                 {
                     OrigExStyle = ex,
                     HadLayered = (ex & Native.WS_EX_LAYERED) != 0,
+                    IsMinimizedPreHide = minimizedPreHide,
                     HiddenTick = Environment.TickCount
                 };
+
+                // Keep minimized pre-hide using LWA_ALPHA=0 (DWMWA_CLOAKED stays 0 for Alt+Tab/Taskbar/workspace),
+                // and try DWMWA_CLOAK first on active non-minimized restores if supported.
+                if (!minimizedPreHide && preferCloak && ShellCloaker.TryCloak(hwnd))
+                {
+                    st.UsedShellCloak = true;
+                    HiddenWindows[hwnd] = st;
+                    WakeEngineSweep();
+                    return true;
+                }
 
                 bool alphaOk = false;
                 if ((ex & Native.WS_EX_NOREDIRECTIONBITMAP) == 0)
@@ -1813,16 +1869,18 @@ namespace WindowsTweaks.Animeta
 
                 if (!alphaOk)
                 {
-                    if (ShellCloaker.TryCloak(hwnd))
+                    if (!minimizedPreHide && ShellCloaker.TryCloak(hwnd))
                     {
                         st.UsedShellCloak = true;
                         HiddenWindows[hwnd] = st;
+                        WakeEngineSweep();
                         return true;
                     }
                     return false;
                 }
 
                 HiddenWindows[hwnd] = st;
+                if (!minimizedPreHide) WakeEngineSweep();
                 return true;
             }
         }
@@ -1845,19 +1903,22 @@ namespace WindowsTweaks.Animeta
                     {
                         ShellCloaker.Uncloak(hwnd);
                     }
-                    else if (st.HadLayered)
-                    {
-                        uint flags = st.OrigFlags != 0 ? st.OrigFlags : Native.LWA_ALPHA;
-                        byte alpha = (flags & Native.LWA_ALPHA) != 0 ? st.OrigAlpha : (byte)255;
-                        Native.SetLayeredWindowAttributes(hwnd, st.OrigCrKey, alpha, flags);
-                    }
                     else
                     {
-                        Native.SetLayeredWindowAttributes(hwnd, 0, 255, Native.LWA_ALPHA);
-                        Native.SetWindowLongPtr(hwnd, Native.GWL_EXSTYLE, st.OrigExStyle);
+                        if (st.HadLayered)
+                        {
+                            uint flags = st.OrigFlags != 0 ? st.OrigFlags : Native.LWA_ALPHA;
+                            byte alpha = (flags & Native.LWA_ALPHA) != 0 ? st.OrigAlpha : (byte)255;
+                            Native.SetLayeredWindowAttributes(hwnd, st.OrigCrKey, alpha, flags);
+                        }
+                        else
+                        {
+                            Native.SetLayeredWindowAttributes(hwnd, 0, 255, Native.LWA_ALPHA);
+                            Native.SetWindowLongPtr(hwnd, Native.GWL_EXSTYLE, st.OrigExStyle);
+                        }
+                        Native.RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero,
+                            Native.RDW_INVALIDATE | Native.RDW_ERASE | Native.RDW_ALLCHILDREN | Native.RDW_FRAME);
                     }
-                    Native.RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero,
-                        Native.RDW_INVALIDATE | Native.RDW_ERASE | Native.RDW_ALLCHILDREN | Native.RDW_FRAME);
                 }
                 catch { }
             }
@@ -1875,16 +1936,33 @@ namespace WindowsTweaks.Animeta
         public static void SweepStale(int maxAgeMs)
         {
             List<IntPtr> stale = null;
+            List<IntPtr> dead = null;
             int now = Environment.TickCount;
             lock (GuardLock)
             {
                 foreach (KeyValuePair<IntPtr, HiddenState> kv in HiddenWindows)
                 {
-                    if (!kv.Value.IsAnimating && unchecked(now - kv.Value.HiddenTick) > maxAgeMs)
+                    if (!Native.IsWindow(kv.Key))
+                    {
+                        if (dead == null) dead = new List<IntPtr>();
+                        dead.Add(kv.Key);
+                        continue;
+                    }
+                    if (kv.Value.IsAnimating) continue;
+                    if (kv.Value.IsMinimizedPreHide && Native.IsIconic(kv.Key))
+                    {
+                        kv.Value.HiddenTick = now;
+                        continue;
+                    }
+                    if (unchecked(now - kv.Value.HiddenTick) > maxAgeMs)
                     {
                         if (stale == null) stale = new List<IntPtr>();
                         stale.Add(kv.Key);
                     }
+                }
+                if (dead != null)
+                {
+                    for (int i = 0; i < dead.Count; i++) HiddenWindows.Remove(dead[i]);
                 }
             }
             if (stale != null)
@@ -2040,7 +2118,7 @@ namespace WindowsTweaks.Animeta
 
     internal sealed class AnimetaEngine
     {
-        private const int MAX_SNAPSHOT_CACHE = 8;
+        private const int MAX_SNAPSHOT_CACHE = 24;
         private const string OverlayClassName = "AnimetaOverlayWnd";
 
         private volatile AnimetaConfig _cfg;
@@ -2059,6 +2137,8 @@ namespace WindowsTweaks.Animeta
         private readonly Dictionary<IntPtr, WindowSnapshot> _cache = new Dictionary<IntPtr, WindowSnapshot>();
         private readonly LinkedList<IntPtr> _cacheOrder = new LinkedList<IntPtr>();
         private readonly Dictionary<IntPtr, int> _recentAnimTicks = new Dictionary<IntPtr, int>();
+        private readonly Dictionary<IntPtr, int> _openPipelineTicks = new Dictionary<IntPtr, int>();
+        private readonly object _openPipelineLock = new object();
         private readonly HashSet<IntPtr> _minimizedHwnds = new HashSet<IntPtr>();
         private readonly object _minLock = new object();
         private readonly Queue<PendingOpenJob> _pendingOpenJobs = new Queue<PendingOpenJob>();
@@ -2121,6 +2201,7 @@ namespace WindowsTweaks.Animeta
                     TaskbarTracker.RequestRefresh();
 
                     _engineThreadId = Native.GetCurrentThreadId();
+                    TempWindowHideGuard.SetEngineThreadId(_engineThreadId);
                     Native.MSG dummy;
                     Native.PeekMessage(out dummy, IntPtr.Zero, 0, 0, 0);
 
@@ -2141,6 +2222,7 @@ namespace WindowsTweaks.Animeta
                     hookThread.Start();
                     hookReady.WaitOne();
 
+                    SeedExistingWindows();
                     if (_captureThreadId != 0)
                     {
                         Native.PostThreadMessage(_captureThreadId, Native.WM_APP_PRECAPTURE, Native.GetForegroundWindow(), IntPtr.Zero);
@@ -2192,6 +2274,10 @@ namespace WindowsTweaks.Animeta
                             {
                                 PlayStandalonePreview((AnimationSlot)msg.wParam.ToInt32());
                             }
+                            else if (msg.message == Native.WM_APP_WAKE)
+                            {
+                                // Wakes MsgWaitForMultipleObjectsEx so SweepStale watchdog arms 350ms timer
+                            }
                             else
                             {
                                 Native.TranslateMessage(ref msg);
@@ -2233,6 +2319,8 @@ namespace WindowsTweaks.Animeta
                             _cfg = AnimetaConfig.Load(_cfgPath);
                             GpuPreferenceManager.Sync(Process.GetCurrentProcess().MainModule.FileName, _cfg.PreferDedicatedGpu);
                             ApplySystemEffects(_cfg);
+                            if (!_cfg.Enabled || _cfg.OpenAnimation == "None")
+                                TempWindowHideGuard.RestoreAll();
                             Native.TrimWorkingSet();
                         }
                         else if (waitRes == 0x00000102 && _activeSessions.Count == 0)
@@ -2269,6 +2357,7 @@ namespace WindowsTweaks.Animeta
                     _highResTimerActive = false;
                 }
                 TempWindowHideGuard.RestoreAll();
+                TempWindowHideGuard.SetEngineThreadId(0);
                 SystemEffectsGuard.RestoreAll();
                 UninstallWinEvents();
                 TaskbarTracker.Shutdown();
@@ -2368,6 +2457,10 @@ namespace WindowsTweaks.Animeta
             {
                 if (msg.message == Native.WM_APP_PRECAPTURE)
                 {
+                    Native.MSG pendingOpen;
+                    if (Native.PeekMessage(out pendingOpen, IntPtr.Zero, Native.WM_APP_PREP_OPEN, Native.WM_APP_PREP_OPEN, 0))
+                        continue;
+
                     int now = Environment.TickCount;
                     if (unchecked(now - lastPreCapTick) < 35) continue;
                     lastPreCapTick = now;
@@ -2459,28 +2552,91 @@ namespace WindowsTweaks.Animeta
                 if (_cfg.OpenAnimation != "None" && WindowFilter.IsCandidateForPreHide(hwnd, _selfPid, _cfg))
                 {
                     // Pre-hide at creation BEFORE ShowWindow runs so Frame 0 never flashes
-                    TempWindowHideGuard.TryHide(hwnd);
+                    TempWindowHideGuard.TryHide(hwnd, false);
                 }
                 return;
             }
 
-            if (eventType == Native.EVENT_SYSTEM_FOREGROUND || eventType == Native.EVENT_SYSTEM_MOVESIZEEND)
+            if (eventType == Native.EVENT_SYSTEM_FOREGROUND)
+            {
+                bool trackedMin;
+                lock (_minLock) { trackedMin = _minimizedHwnds.Contains(hwnd); }
+                if (trackedMin && _cfg.OpenAnimation != "None" && !Native.IsIconic(hwnd))
+                {
+                    if (!IsInOpenPipeline(hwnd, 450) &&
+                        !TempWindowHideGuard.IsAnimating(hwnd) &&
+                        !IsRecentlyAnimated(hwnd, 280) &&
+                        WindowFilter.IsFastOpenCandidate(hwnd, _selfGuiHwnd, _selfPid, _cfg) &&
+                        TryClaimOpenPipeline(hwnd, 450))
+                    {
+                        lock (_minLock) { _minimizedHwnds.Remove(hwnd); }
+                        bool hidReal = TempWindowHideGuard.TryHide(hwnd, true);
+                        long packed = (((long)eventType) << 2) | 2L | (hidReal ? 1L : 0L);
+                        if (_captureThreadId != 0)
+                        {
+                            Native.PostThreadMessage(_captureThreadId, Native.WM_APP_PREP_OPEN, hwnd, new IntPtr(packed));
+                        }
+                        else
+                        {
+                            ReleaseOpenPipeline(hwnd);
+                            if (hidReal) TempWindowHideGuard.Restore(hwnd);
+                        }
+                        if (_engineThreadId != 0)
+                            Native.PostThreadMessage(_engineThreadId, Native.WM_APP_WINEVENT, new IntPtr((long)eventType), hwnd);
+                        return;
+                    }
+                }
+
+                if (_captureThreadId != 0)
+                    Native.PostThreadMessage(_captureThreadId, Native.WM_APP_PRECAPTURE, hwnd, IntPtr.Zero);
+                if (_engineThreadId != 0)
+                    Native.PostThreadMessage(_engineThreadId, Native.WM_APP_WINEVENT, new IntPtr((long)eventType), hwnd);
+                return;
+            }
+
+            if (eventType == Native.EVENT_SYSTEM_MOVESIZEEND)
             {
                 if (_captureThreadId != 0)
                     Native.PostThreadMessage(_captureThreadId, Native.WM_APP_PRECAPTURE, hwnd, IntPtr.Zero);
-                if (eventType == Native.EVENT_SYSTEM_FOREGROUND && _engineThreadId != 0)
-                    Native.PostThreadMessage(_engineThreadId, Native.WM_APP_WINEVENT, new IntPtr((long)eventType), hwnd);
                 return;
             }
 
             if (eventType == Native.EVENT_OBJECT_SHOW || eventType == Native.EVENT_SYSTEM_MINIMIZEEND)
             {
-                if (_cfg.OpenAnimation == "None") return;
+                if (_cfg.OpenAnimation == "None")
+                {
+                    if (eventType == Native.EVENT_SYSTEM_MINIMIZEEND)
+                    {
+                        lock (_minLock) { _minimizedHwnds.Remove(hwnd); }
+                    }
+                    if (!IsInOpenPipeline(hwnd, 450) && !TempWindowHideGuard.IsAnimating(hwnd))
+                        TempWindowHideGuard.Restore(hwnd);
+                    return;
+                }
 
-                bool wasMin;
-                lock (_minLock) { wasMin = _minimizedHwnds.Remove(hwnd); }
+                // If a foreground/minimize-end event already claimed this restore or an animation is active,
+                // never unhide the target window early on a trailing EVENT_OBJECT_SHOW.
+                if (IsInOpenPipeline(hwnd, 450) ||
+                    TempWindowHideGuard.IsAnimating(hwnd) ||
+                    IsRecentlyAnimated(hwnd, 280))
+                {
+                    if (eventType == Native.EVENT_SYSTEM_MINIMIZEEND)
+                    {
+                        lock (_minLock) { _minimizedHwnds.Remove(hwnd); }
+                    }
+                    return;
+                }
+
+                bool wasMin = (eventType == Native.EVENT_SYSTEM_MINIMIZEEND);
+                if (!Native.IsIconic(hwnd))
+                {
+                    lock (_minLock)
+                    {
+                        if (_minimizedHwnds.Remove(hwnd)) wasMin = true;
+                    }
+                }
+
                 if ((eventType == Native.EVENT_OBJECT_SHOW && IsRecentDesktopSwitch()) ||
-                    IsRecentlyAnimated(hwnd, 280) ||
                     (eventType == Native.EVENT_OBJECT_SHOW && !wasMin && GetCachedSnapshot(hwnd) != null) ||
                     !WindowFilter.IsFastOpenCandidate(hwnd, _selfGuiHwnd, _selfPid, _cfg))
                 {
@@ -2488,13 +2644,23 @@ namespace WindowsTweaks.Animeta
                     return;
                 }
 
-                // Synchronously hide real window (<0.1ms) BEFORE any PrintWindow or UIA so it never flashes
-                bool hidReal = TempWindowHideGuard.TryHide(hwnd);
+                if (!TryClaimOpenPipeline(hwnd, 450))
+                    return;
+
+                // Prefer DWM cloaking for restores/already-created windows so DirectComposition/Chromium
+                // swapchains hide atomically with zero WS_EX_LAYERED flicker.
+                bool preferCloak = wasMin || !TempWindowHideGuard.IsHiddenByUs(hwnd);
+                bool hidReal = TempWindowHideGuard.TryHide(hwnd, preferCloak);
                 long packed = (((long)eventType) << 2) | (wasMin ? 2L : 0L) | (hidReal ? 1L : 0L);
                 if (_captureThreadId != 0)
+                {
                     Native.PostThreadMessage(_captureThreadId, Native.WM_APP_PREP_OPEN, hwnd, new IntPtr(packed));
-                else if (hidReal)
-                    TempWindowHideGuard.Restore(hwnd);
+                }
+                else
+                {
+                    ReleaseOpenPipeline(hwnd);
+                    if (hidReal) TempWindowHideGuard.Restore(hwnd);
+                }
                 return;
             }
 
@@ -2522,8 +2688,50 @@ namespace WindowsTweaks.Animeta
             }
         }
 
+        private void SeedExistingWindows()
+        {
+            if (!_cfg.Enabled) return;
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+                {
+                    if (hwnd == IntPtr.Zero || hwnd == _selfGuiHwnd || !Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd))
+                        return true;
+                    if (TransitionGuard.IsProtectedShellWindow(hwnd)) return true;
+
+                    uint pid = 0;
+                    Native.GetWindowThreadProcessId(hwnd, out pid);
+                    if (_selfPid != 0 && pid == _selfPid) return true;
+                    if (WindowFilter.IsExcludedPid(pid, _cfg)) return true;
+
+                    long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE);
+                    if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && (ex & Native.WS_EX_APPWINDOW) == 0) return true;
+                    if ((ex & Native.WS_EX_NOACTIVATE) != 0) return true;
+
+                    long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE);
+                    if (((style & Native.WS_CAPTION) != Native.WS_CAPTION) && ((style & Native.WS_THICKFRAME) == 0))
+                    {
+                        StringBuilder clsSb = new StringBuilder(64);
+                        Native.GetClassName(hwnd, clsSb, clsSb.Capacity);
+                        if (clsSb.ToString() != "ApplicationFrameWindow") return true;
+                    }
+
+                    TransitionGuard.DisableForWindow(hwnd);
+                    if (Native.IsIconic(hwnd))
+                    {
+                        lock (_minLock) { _minimizedHwnds.Add(hwnd); }
+                        if (_cfg.OpenAnimation != "None")
+                            TempWindowHideGuard.PreHideMinimized(hwnd);
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+        }
+
         private void CaptureAndStore(IntPtr hwnd)
         {
+            if (TempWindowHideGuard.IsHiddenByUs(hwnd) || IsInOpenPipeline(hwnd, 450)) return;
             if (!WindowFilter.IsTrackableWindow(hwnd, _selfGuiHwnd, _selfPid)) return;
             WindowMeta meta = WindowFilter.CollectMeta(hwnd);
             if (meta == null) return;
@@ -2533,6 +2741,7 @@ namespace WindowsTweaks.Animeta
                 TempWindowHideGuard.Restore(hwnd);
                 return;
             }
+            TransitionGuard.DisableForWindow(hwnd);
 
             WindowSnapshot snap = SnapshotCapturer.Capture(hwnd, meta);
             if (snap == null) return;
@@ -2603,6 +2812,50 @@ namespace WindowsTweaks.Animeta
         private bool IsRecentDesktopSwitch()
         {
             return unchecked(Environment.TickCount - _lastDesktopSwitchTick) < 380;
+        }
+
+        private bool IsInOpenPipeline(IntPtr hwnd, int windowMs)
+        {
+            lock (_openPipelineLock)
+            {
+                int tick;
+                if (_openPipelineTicks.TryGetValue(hwnd, out tick))
+                {
+                    if (unchecked(Environment.TickCount - tick) < windowMs) return true;
+                    _openPipelineTicks.Remove(hwnd);
+                }
+                return false;
+            }
+        }
+
+        private bool TryClaimOpenPipeline(IntPtr hwnd, int windowMs)
+        {
+            lock (_openPipelineLock)
+            {
+                int now = Environment.TickCount;
+                int existing;
+                if (_openPipelineTicks.TryGetValue(hwnd, out existing) && unchecked(now - existing) < windowMs)
+                    return false;
+                _openPipelineTicks[hwnd] = now;
+                if (_openPipelineTicks.Count > 32)
+                {
+                    List<IntPtr> stale = new List<IntPtr>();
+                    foreach (KeyValuePair<IntPtr, int> kv in _openPipelineTicks)
+                    {
+                        if (unchecked(now - kv.Value) > 1200) stale.Add(kv.Key);
+                    }
+                    for (int i = 0; i < stale.Count; i++) _openPipelineTicks.Remove(stale[i]);
+                }
+                return true;
+            }
+        }
+
+        private void ReleaseOpenPipeline(IntPtr hwnd)
+        {
+            lock (_openPipelineLock)
+            {
+                _openPipelineTicks.Remove(hwnd);
+            }
         }
 
         private bool IsRecentlyAnimated(IntPtr hwnd, int cooldownMs)
@@ -2681,7 +2934,7 @@ namespace WindowsTweaks.Animeta
                 if (meta == null || WindowFilter.IsExcluded(meta, _cfg)) return;
 
                 WindowSnapshot snap = null;
-                bool isRestore = (evType == Native.EVENT_SYSTEM_MINIMIZEEND || wasMinimized);
+                bool isRestore = (evType == Native.EVENT_SYSTEM_MINIMIZEEND || evType == Native.EVENT_SYSTEM_FOREGROUND || wasMinimized);
                 if (isRestore)
                 {
                     snap = GetCachedSnapshot(hwnd);
@@ -2742,6 +2995,7 @@ namespace WindowsTweaks.Animeta
             }
             finally
             {
+                ReleaseOpenPipeline(hwnd);
                 if (!handedOff && hidReal)
                 {
                     TempWindowHideGuard.Restore(hwnd);
@@ -2765,9 +3019,29 @@ namespace WindowsTweaks.Animeta
 
         private void HandleMinimize(IntPtr hwnd)
         {
+            uint minPid = 0;
+            Native.GetWindowThreadProcessId(hwnd, out minPid);
+            if ((_selfPid != 0 && minPid == _selfPid) || WindowFilter.IsExcludedPid(minPid, _cfg))
+            {
+                RemoveCachedSnapshot(hwnd);
+                return;
+            }
+
             lock (_minLock) { _minimizedHwnds.Add(hwnd); }
-            if (IsRecentlyAnimated(hwnd, 260)) return;
-            if (_cfg.MinimizeAnimation == "None") return;
+            TransitionGuard.DisableForWindow(hwnd);
+
+            bool shouldPreHideOpen = (_cfg.OpenAnimation != "None") && !WindowFilter.IsFullscreenContext(hwnd, _cfg);
+
+            if (IsRecentlyAnimated(hwnd, 260))
+            {
+                if (shouldPreHideOpen) TempWindowHideGuard.PreHideMinimized(hwnd);
+                return;
+            }
+            if (_cfg.MinimizeAnimation == "None")
+            {
+                if (shouldPreHideOpen) TempWindowHideGuard.PreHideMinimized(hwnd);
+                return;
+            }
 
             WindowMeta liveMeta = Native.IsWindow(hwnd) ? WindowFilter.CollectMeta(hwnd) : null;
             if ((liveMeta != null && WindowFilter.IsExcluded(liveMeta, _cfg)) ||
@@ -2783,6 +3057,13 @@ namespace WindowsTweaks.Animeta
                 snap = SnapshotCapturer.Capture(hwnd, liveMeta);
             }
             if (snap == null) snap = GetCachedSnapshot(hwnd);
+
+            // Pre-hide minimized window with LWA_ALPHA=0 so Frame 0 on future restore never flashes
+            if (shouldPreHideOpen)
+            {
+                TempWindowHideGuard.PreHideMinimized(hwnd);
+            }
+
             if (snap == null || snap.Meta == null || WindowFilter.IsExcluded(snap.Meta, _cfg)) return;
 
             Native.RECT btn = snap.LastTaskbarButtonRect;

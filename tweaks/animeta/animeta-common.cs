@@ -31,6 +31,7 @@ namespace WindowsTweaks.Animeta
         public const int WM_APP_PREVIEW = WM_APP + 3;
         public const int WM_APP_PREP_OPEN = WM_APP + 4;
         public const int WM_APP_PLAY_OPEN = WM_APP + 5;
+        public const int WM_APP_WAKE = WM_APP + 6;
 
         public const uint PM_REMOVE = 0x0001;
         public const uint INFINITE = 0xFFFFFFFF;
@@ -1249,6 +1250,10 @@ namespace WindowsTweaks.Animeta
             int zero = 0;
             Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_CLOAK, ref zero, sizeof(int));
 
+            int check = 0;
+            if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out check, sizeof(int)) == 0 && check == 0)
+                return;
+
             try
             {
                 Native.IApplicationViewCollection col = GetCollection();
@@ -1327,7 +1332,12 @@ namespace WindowsTweaks.Animeta
 
         public static void DisableForWindow(IntPtr hwnd)
         {
-            if (IsProtectedShellWindow(hwnd)) return;
+            if (hwnd == IntPtr.Zero) return;
+            lock (LockObj)
+            {
+                if (DisabledHwnds.Contains(hwnd)) return;
+            }
+            if (TransitionGuard.IsProtectedShellWindow(hwnd)) return;
             int val = 1;
             if (Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref val, sizeof(int)) == 0)
             {
