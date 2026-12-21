@@ -3,6 +3,11 @@
 All notable releases and changes to **windows-tweaks** are documented here.
 Feature updates increment the minor version (`v1.X.0`), and pushes to `main` automatically increment the patch version (`v1.X.Y`) when `VERSION` matches an existing tag.
 
+## v1.13.1 — Include Standalone `manager.exe` Asset in GitHub Releases
+
+### Fixed
+- Added `release-assets/manager.exe` and updated release download notes in `.github/workflows/release.yml` so standalone `manager.exe` is uploaded directly alongside `windows-tweaks-portable.zip`.
+
 ## v1.13.0 — Unified Tweaks Manager GUI, Workspace Settings & *Oshi no Ko* Windows 11 Theme
 
 ### Added
